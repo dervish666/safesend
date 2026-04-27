@@ -426,7 +426,7 @@
     .detection-panel>summary::-webkit-details-marker{display:none}
     .detection-panel>summary::before{content:'▶';font-size:10px;color:var(--muted);transition:transform 150ms ease}
     .detection-panel[open]>summary::before{transform:rotate(90deg)}
-    .detection-list{padding:0 16px 14px;max-height:320px;overflow-y:auto}
+    .detection-list{padding:0 16px 14px;max-height:320px;overflow-y:auto;position:relative}
     .detection-row{display:grid;grid-template-columns:14px 110px 1fr auto;gap:8px;align-items:center;padding:6px 8px;background:var(--surface);border-radius:6px;font-size:12px;margin-bottom:4px;font-family:ui-monospace,Menlo,Consolas,monospace}
     .detection-row .dot{width:8px;height:8px;border-radius:50%}
     .dot-high{background:#10b981}.dot-med{background:#f59e0b}.dot-low{background:#f97316}
@@ -483,6 +483,22 @@
     .smart-learn-tip-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
     [hidden] { display: none !important; }
+
+    /* --- Column picker (XLSX) --- */
+    .col-picker-wrap{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;margin-top:12px;max-width:600px;width:100%;align-self:center}
+    .col-picker-tabs{display:flex;gap:4px;margin-bottom:10px;overflow-x:auto;padding-bottom:4px}
+    .col-picker-tab{font:inherit;font-size:13px;font-weight:600;background:transparent;color:var(--muted);border:1px solid var(--border);border-radius:8px;padding:6px 12px;cursor:pointer;white-space:nowrap;transition:all 150ms ease}
+    .col-picker-tab.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+    .col-picker-tab .tab-count{font-weight:400;opacity:0.7;margin-left:4px}
+    .col-picker-body{max-height:240px;overflow-y:auto}
+    .col-picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:4px 12px}
+    .col-picker-item{display:flex;align-items:center;gap:6px;font-size:13px;padding:4px 6px;border-radius:6px;cursor:pointer;transition:background 100ms ease}
+    .col-picker-item:hover{background:var(--bg)}
+    .col-picker-item input[type="checkbox"]{margin:0;accent-color:var(--accent)}
+    .col-picker-item .col-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .col-picker-item .col-badge{font-size:10px;color:var(--accent);font-weight:600;flex-shrink:0}
+    .col-picker-actions{display:flex;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+    .btn-sm{font-size:12px;padding:4px 10px;min-height:auto}
 
     /* --- Sticky full-width topbar --- */
     .topbar {
@@ -763,6 +779,15 @@
         <button id="cleanBtn" class="btn btn-primary" type="button">Sanitize Now</button>
         <button id="clearBtn" class="btn btn-ghost" type="button">Clear</button>
       </div>
+      <div id="colPickerWrap" class="col-picker-wrap" hidden>
+        <div class="col-picker-tabs" id="colPickerTabs"></div>
+        <div id="colPickerBody" class="col-picker-body"></div>
+        <div class="col-picker-actions">
+          <button id="colSelectAll" class="btn btn-ghost btn-sm" type="button">Select All</button>
+          <button id="colSelectNone" class="btn btn-ghost btn-sm" type="button">Select None</button>
+          <button id="colSelectSuggested" class="btn btn-ghost btn-sm" type="button">Auto-detect PII</button>
+        </div>
+      </div>
       <p class="hero-link"><button id="ctaExample" type="button">or try with example →</button></p>
     </section>
 
@@ -892,6 +917,16 @@
           <button id="clearLibBtn" class="btn btn-ghost" type="button">Clear All</button>
         </div>
         <input type="file" id="importLibInput" class="sr-only" accept=".json,application/json">
+      </div>
+    </details>
+
+    <details class="custom-section" id="categorySection">
+      <summary>Detection Categories</summary>
+      <div class="custom-content">
+        <p class="help-text" style="margin-bottom:12px">
+          Toggle which types of sensitive data to detect. Disable categories that produce false positives for your data.
+        </p>
+        <div id="categoryToggles" style="display:grid;grid-template-columns:1fr 1fr;gap:6px 16px"></div>
       </div>
     </details>
 
@@ -1125,11 +1160,21 @@
         { regex: /\b\d{5}(?:-\d{4})?\b/g, key: 'ZIP' },
         // UK postcode — A9 9AA / A9A 9AA / AA9 9AA / AA9A 9AA / AA99 9AA / A99 9AA
         { regex: /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/gi, key: 'POSTCODE' },
-        // Email
-        { regex: /\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/g, key: 'EMAIL' },
+        // Email (includes Azure AD UPN format with #EXT#)
+        { regex: /[A-Za-z0-9._%+\-#]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/g, key: 'EMAIL' },
         // Date — DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD
         { regex: /\b(?:\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}|\d{4}-\d{1,2}-\d{1,2})\b/g, key: 'DATE' }
       ];
+
+      var CAT_TOGGLE_KEY = 'safesend-disabled-categories';
+      var disabledCategories = {};
+      (function loadDisabledCats() {
+        try { var raw = localStorage.getItem(CAT_TOGGLE_KEY); if (raw) disabledCategories = JSON.parse(raw); } catch (e) {}
+      })();
+      function saveDisabledCats() {
+        try { localStorage.setItem(CAT_TOGGLE_KEY, JSON.stringify(disabledCategories)); } catch (e) {}
+      }
+      function isCatEnabled(key) { return !disabledCategories[key]; }
 
       // Manual lookbehind guard. Returns true if the character before `offset`
       // in `text` violates the constraint and the match should be rejected.
@@ -1657,6 +1702,7 @@
         result = applyContextRules(result, counts, meta);
         // 2) Built-in regex patterns — high confidence (validated, deterministic).
         PATTERNS.forEach(function (p) {
+          if (!isCatEnabled(p.key)) return;
           if (counts[p.key] === undefined) counts[p.key] = 0;
           result = result.replace(p.regex, function (match) {
             var args = arguments;
@@ -1678,11 +1724,13 @@
         // 3) User-defined regex patterns (advanced) — high confidence too.
         result = applyCustomPatterns(result, counts);
         // 4) Arabic name scoring engine — score-based, only auto-masks above threshold.
-        result = applyArabicScoring(result, counts, meta);
+        if (isCatEnabled('NAME')) result = applyArabicScoring(result, counts, meta);
         // 5) Label-based name detection (multilingual fallback).
-        var named = maskNames(result);
-        result = named.text;
-        counts.NAME = (counts.NAME || 0) + named.count;
+        if (isCatEnabled('NAME')) {
+          var named = maskNames(result);
+          result = named.text;
+          counts.NAME = (counts.NAME || 0) + named.count;
+        }
         var total = 0;
         for (var k in counts) total += counts[k];
         lastConfidenceMeta = meta;
@@ -1784,7 +1832,7 @@
       var COPY_LABEL    = '📋 Copy Sanitized Text';
       var COPIED_LABEL  = '✓ Copied';
       var DROP_DEFAULT  = 'Drop a file here or click to upload — supports .txt, .docx, .pdf, .xlsx';
-      var MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB hard cap before parsing
+      var MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
       var BULK_MAX_FILES = 50;
       var BULK_MAX_TOTAL = 100 * 1024 * 1024;
       var SESSION_TIMEOUT = 30 * 60 * 1000;
@@ -1853,9 +1901,152 @@
       }
 
       // -------- Sanitize --------
+      var _cleanBusy = false;
+      var _fullCleanedText = '';
+      var _fullInputText = '';
+      var _xlsxData = null;
+      var _colSelection = {};  // { sheetName: { colIndex: true/false } }
+      var PREVIEW_LIMIT = 50000;
+
+      // ---- CSV escaping helper ----
+      function csvEscapeCell(val) {
+        var s = (val == null) ? '' : String(val);
+        if (s.length > 0 && ('=+-@'.indexOf(s.charAt(0)) >= 0 || s.charAt(0) === '\t' || s.charAt(0) === '\r')) {
+          s = "'" + s;
+        }
+        if (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\t') >= 0) {
+          return '"' + s.replace(/"/g, '""') + '"';
+        }
+        return s;
+      }
+
+      // ---- PII header detection ----
+      function isPiiHeader(header) {
+        if (header == null) return false;
+        var h = String(header).toLowerCase().replace(/[_\-\s]+/g, ' ').trim();
+        // Exact-ish matches
+        var exactMatches = ['name', 'email', 'phone', 'mobile', 'address', 'ssn', 'dob', 'birthday'];
+        for (var i = 0; i < exactMatches.length; i++) {
+          if (h === exactMatches[i]) return true;
+        }
+        // Partial/contains matches
+        var partials = [
+          'name', 'mail', 'phone', 'mobile', 'tel',
+          'address', 'street', 'city', 'postcode', 'zip', 'country',
+          'birth', 'passport', 'license', 'licence',
+          'salary', 'gender', 'nationality'
+        ];
+        for (var j = 0; j < partials.length; j++) {
+          if (h.indexOf(partials[j]) >= 0) return true;
+        }
+        // Specific known headers (lowered for comparison)
+        var specifics = [
+          'userprincipalname', 'assigned to', 'assigned_to',
+          'caller id', 'caller_id', 'opened by', 'opened_by',
+          'resolved by', 'resolved_by', 'closed by', 'closed_by'
+        ];
+        for (var k = 0; k < specifics.length; k++) {
+          if (h === specifics[k] || h.replace(/[_\s]+/g, ' ') === specifics[k].replace(/[_\s]+/g, ' ')) return true;
+        }
+        return false;
+      }
+
+      // ---- Column-aware sanitization ----
+      function headerToType(header) {
+        var h = String(header).toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+        return h || 'DATA';
+      }
+
+      function cleanXlsxStructured() {
+        var totalCount = 0;
+        var totalCounts = {};
+        var totalMeta = [];
+        var csvParts = [];
+
+        _xlsxData.sheets.forEach(function (sheet) {
+          var sel = _colSelection[sheet.name] || {};
+          var csvLines = [];
+          var headerCells = [];
+          sheet.headers.forEach(function (h) {
+            headerCells.push(csvEscapeCell(h));
+          });
+          csvLines.push(headerCells.join(','));
+          // Precompute placeholder types for selected columns
+          var colTypes = {};
+          sheet.headers.forEach(function (h, colIdx) {
+            if (sel[colIdx]) colTypes[colIdx] = headerToType(h);
+          });
+          sheet.rows.forEach(function (row) {
+            var cells = [];
+            sheet.headers.forEach(function (h, colIdx) {
+              var val = (colIdx < row.length) ? row[colIdx] : '';
+              var strVal = (val == null) ? '' : String(val);
+              if (sel[colIdx] && strVal !== '') {
+                var phType = colTypes[colIdx];
+                var ph = makePlaceholder(phType, strVal);
+                totalCount++;
+                totalCounts[phType] = (totalCounts[phType] || 0) + 1;
+                totalMeta.push({ placeholder: ph, value: strVal, type: phType, score: 100, source: 'column',
+                  reasons: [{ pts: 100, why: 'Column "' + h + '" selected for masking' }] });
+                cells.push(csvEscapeCell(ph));
+              } else {
+                cells.push(csvEscapeCell(strVal));
+              }
+            });
+            csvLines.push(cells.join(','));
+          });
+          if (_xlsxData.sheets.length > 1) {
+            csvParts.push('--- Sheet: ' + sheet.name + ' ---');
+          }
+          csvParts.push(csvLines.join('\n'));
+        });
+
+        var cleanedText = csvParts.join('\n\n');
+        lastConfidenceMeta = totalMeta;
+        return { cleanedText: cleanedText, count: totalCount, counts: totalCounts, meta: totalMeta };
+      }
+
       function runClean() {
-        var result = clean(input.value);
-        output.value = result.cleanedText;
+        if (_cleanBusy) return;
+        // Column-aware XLSX path
+        if (_xlsxData) {
+          _cleanBusy = true;
+          cleanBtn.disabled = true;
+          cleanBtn.textContent = 'Sanitizing...';
+          setTimeout(function () {
+            var xlsxResult = cleanXlsxStructured();
+            _cleanBusy = false;
+            cleanBtn.disabled = false;
+            cleanBtn.textContent = 'Sanitize Now';
+            _finishClean(xlsxResult);
+          }, 20);
+          return;
+        }
+        var text = _fullInputText || input.value;
+        if (text.length < 500000) {
+          _finishClean(clean(text));
+          return;
+        }
+        _cleanBusy = true;
+        cleanBtn.disabled = true;
+        cleanBtn.textContent = 'Sanitizing...';
+        setTimeout(function () {
+          var result = clean(text);
+          _cleanBusy = false;
+          cleanBtn.disabled = false;
+          cleanBtn.textContent = 'Sanitize Now';
+          _finishClean(result);
+        }, 20);
+      }
+      function _finishClean(result) {
+        _fullCleanedText = result.cleanedText;
+        if (_fullCleanedText.length > PREVIEW_LIMIT) {
+          output.value = _fullCleanedText.slice(0, PREVIEW_LIMIT) +
+            '\n\n--- Preview truncated (' + (_fullCleanedText.length / 1024 / 1024).toFixed(1) +
+            ' MB total). Use Copy or Download for full output. ---';
+        } else {
+          output.value = _fullCleanedText;
+        }
         var parts = [];
         for (var k in result.counts) {
           if (result.counts[k] > 0) parts.push(result.counts[k] + ' ' + k);
@@ -1866,10 +2057,10 @@
         outputSection.classList.remove('visible');
         void outputSection.offsetWidth;
         outputSection.classList.add('visible');
-        // P2.7 — only useful in Restore Mode (numbered placeholders) when
-        // there's actually something masked.
         if (copyPromptBtn) copyPromptBtn.hidden = !(currentMode === 'restore' && result.count > 0);
-        maybeShowSmartLearnTip();   // FIX 2
+        maybeShowSmartLearnTip();
+        if (typeof renderConfidence === 'function') renderConfidence();
+        if (typeof updateCategorySamples === 'function') updateCategorySamples();
       }
 
       function maybeShowSmartLearnTip() {
@@ -1897,6 +2088,11 @@
       clearBtn.addEventListener('click', function () {
         input.value = '';
         output.value = '';
+        _fullCleanedText = '';
+        _fullInputText = '';
+        _xlsxData = null;
+        _colSelection = {};
+        hideColPicker();
         stats.textContent = '0 sensitive items hidden';
         stats.classList.remove('has-items');
         outputSection.classList.remove('visible');
@@ -1925,6 +2121,151 @@
         }
       });
 
+      // -------- Column Picker (XLSX) --------
+      var colPickerWrap = document.getElementById('colPickerWrap');
+      var colPickerTabs = document.getElementById('colPickerTabs');
+      var colPickerBody = document.getElementById('colPickerBody');
+      var colSelectAll = document.getElementById('colSelectAll');
+      var colSelectNone = document.getElementById('colSelectNone');
+      var colSelectSuggested = document.getElementById('colSelectSuggested');
+      var _activeSheetIdx = 0;
+
+      function buildXlsxPreview(data) {
+        var lines = [];
+        data.sheets.forEach(function (sheet, sIdx) {
+          if (data.sheets.length > 1) {
+            lines.push('--- Sheet: ' + sheet.name + ' (' + sheet.rowCount + ' rows) ---');
+          }
+          // Header row
+          lines.push(sheet.headers.map(function (h) { return csvEscapeCell(h); }).join(','));
+          // Show first ~20 rows for preview
+          var previewRows = sheet.rows.slice(0, 20);
+          previewRows.forEach(function (row) {
+            var cells = sheet.headers.map(function (h, idx) {
+              var val = (idx < row.length) ? row[idx] : '';
+              return csvEscapeCell(val == null ? '' : String(val));
+            });
+            lines.push(cells.join(','));
+          });
+          if (sheet.rowCount > 20) {
+            lines.push('... (' + (sheet.rowCount - 20) + ' more rows)');
+          }
+          if (sIdx < data.sheets.length - 1) lines.push('');
+        });
+        return lines.join('\n');
+      }
+
+      function showColPicker() {
+        if (!colPickerWrap || !_xlsxData) return;
+        colPickerWrap.hidden = false;
+        _activeSheetIdx = 0;
+        renderColPickerTabs();
+        renderColPickerGrid();
+      }
+
+      function hideColPicker() {
+        if (colPickerWrap) colPickerWrap.hidden = true;
+      }
+
+      function renderColPickerTabs() {
+        if (!colPickerTabs || !_xlsxData) return;
+        // Clear existing tabs
+        while (colPickerTabs.firstChild) colPickerTabs.removeChild(colPickerTabs.firstChild);
+        if (_xlsxData.sheets.length <= 1) {
+          // Single sheet — no tabs needed, but show sheet name
+          if (_xlsxData.sheets.length === 1) {
+            var label = document.createElement('span');
+            label.style.cssText = 'font-size:13px;font-weight:600;color:var(--text);padding:6px 0';
+            label.textContent = _xlsxData.sheets[0].name + ' (' + _xlsxData.sheets[0].rowCount + ' rows)';
+            colPickerTabs.appendChild(label);
+          }
+          return;
+        }
+        _xlsxData.sheets.forEach(function (sheet, idx) {
+          var tab = document.createElement('button');
+          tab.type = 'button';
+          tab.className = 'col-picker-tab' + (idx === _activeSheetIdx ? ' active' : '');
+          var nameSpan = document.createTextNode(sheet.name);
+          tab.appendChild(nameSpan);
+          var countSpan = document.createElement('span');
+          countSpan.className = 'tab-count';
+          countSpan.textContent = '(' + sheet.rowCount + ')';
+          tab.appendChild(countSpan);
+          tab.addEventListener('click', function () {
+            _activeSheetIdx = idx;
+            renderColPickerTabs();
+            renderColPickerGrid();
+          });
+          colPickerTabs.appendChild(tab);
+        });
+      }
+
+      function renderColPickerGrid() {
+        if (!colPickerBody || !_xlsxData) return;
+        // Clear existing grid
+        while (colPickerBody.firstChild) colPickerBody.removeChild(colPickerBody.firstChild);
+        var sheet = _xlsxData.sheets[_activeSheetIdx];
+        if (!sheet) return;
+        var sel = _colSelection[sheet.name] || {};
+        var grid = document.createElement('div');
+        grid.className = 'col-picker-grid';
+        sheet.headers.forEach(function (header, colIdx) {
+          var headerStr = (header == null) ? '' : String(header);
+          var item = document.createElement('label');
+          item.className = 'col-picker-item';
+          var cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = !!sel[colIdx];
+          cb.addEventListener('change', function () {
+            if (!_colSelection[sheet.name]) _colSelection[sheet.name] = {};
+            _colSelection[sheet.name][colIdx] = cb.checked;
+          });
+          item.appendChild(cb);
+          var nameSpan = document.createElement('span');
+          nameSpan.className = 'col-name';
+          nameSpan.textContent = headerStr || '(column ' + (colIdx + 1) + ')';
+          nameSpan.title = headerStr;
+          item.appendChild(nameSpan);
+          if (isPiiHeader(headerStr)) {
+            var badge = document.createElement('span');
+            badge.className = 'col-badge';
+            badge.textContent = 'suggested';
+            item.appendChild(badge);
+          }
+          grid.appendChild(item);
+        });
+        colPickerBody.appendChild(grid);
+      }
+
+      // Column picker action buttons
+      if (colSelectAll) colSelectAll.addEventListener('click', function () {
+        if (!_xlsxData) return;
+        var sheet = _xlsxData.sheets[_activeSheetIdx];
+        if (!sheet) return;
+        var sel = _colSelection[sheet.name] || {};
+        sheet.headers.forEach(function (h, idx) { sel[idx] = true; });
+        _colSelection[sheet.name] = sel;
+        renderColPickerGrid();
+      });
+      if (colSelectNone) colSelectNone.addEventListener('click', function () {
+        if (!_xlsxData) return;
+        var sheet = _xlsxData.sheets[_activeSheetIdx];
+        if (!sheet) return;
+        var sel = _colSelection[sheet.name] || {};
+        sheet.headers.forEach(function (h, idx) { sel[idx] = false; });
+        _colSelection[sheet.name] = sel;
+        renderColPickerGrid();
+      });
+      if (colSelectSuggested) colSelectSuggested.addEventListener('click', function () {
+        if (!_xlsxData) return;
+        var sheet = _xlsxData.sheets[_activeSheetIdx];
+        if (!sheet) return;
+        var sel = {};
+        sheet.headers.forEach(function (h, idx) { sel[idx] = isPiiHeader(h); });
+        _colSelection[sheet.name] = sel;
+        renderColPickerGrid();
+      });
+
       // -------- Copy --------
       function copyToClipboard(text) {
         if (navigator.clipboard && window.isSecureContext) {
@@ -1947,7 +2288,7 @@
       }
 
       copyBtn.addEventListener('click', function () {
-        var text = output.value;
+        var text = _fullCleanedText || output.value;
         if (!text) return;
         copyToClipboard(text).then(function () {
           copyBtn.textContent = COPIED_LABEL;
@@ -1963,7 +2304,7 @@
 
       // P2.7 — copy prompt-template prefix + sanitized text in one paste.
       copyPromptBtn.addEventListener('click', function () {
-        var text = output.value;
+        var text = _fullCleanedText || output.value;
         if (!text) return;
         var orig = copyPromptBtn.textContent;
         copyToClipboard(AI_PROMPT_PREFIX + text).then(function () {
@@ -1978,7 +2319,7 @@
 
       // -------- Download --------
       downloadBtn.addEventListener('click', function () {
-        var text = output.value;
+        var text = _fullCleanedText || output.value;
         if (!text) return;
         var base = currentFileName || 'safesend';
         var blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
@@ -2051,19 +2392,34 @@
       function parseXlsx(file) {
         if (!window.XLSX) return Promise.reject(new Error('xlsx-missing'));
         return readAsArrayBuffer(file).then(function (buf) {
-          var data = new Uint8Array(buf);
-          // cellText/cellDates: keep displayed text. rawNumbers:false in sheet_to_csv
-          // preserves leading zeros for cells stored as text-formatted numbers
-          // (e.g. phone "0512345678" stays "0512345678" instead of becoming 512345678).
-          // Caveat: cells originally typed as raw numbers in Excel have already lost
-          // their leading zeros at file-creation time — nothing we can do.
-          var wb = XLSX.read(data, { type: 'array', cellText: true, cellDates: true });
-          var parts = [];
-          wb.SheetNames.forEach(function (name) {
-            var csv = XLSX.utils.sheet_to_csv(wb.Sheets[name], { rawNumbers: false });
-            parts.push('--- Sheet: ' + name + ' ---\n' + csv);
+          var workerCode = 'importScripts("' + new URL('./lib/xlsx.full.min.js', location.href).href + '");' +
+            'onmessage=function(e){' +
+              'var wb=XLSX.read(e.data,{type:"array",cellText:true,cellDates:true});' +
+              'var sheets=[];' +
+              'wb.SheetNames.forEach(function(n){' +
+                'var aoa=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,rawNumbers:false});' +
+                'var headers=(aoa.length>0)?aoa[0]:[];' +
+                'var rows=aoa.slice(1);' +
+                'sheets.push({name:n,headers:headers,rows:rows,rowCount:rows.length});' +
+              '});' +
+              'postMessage(JSON.stringify({type:"xlsx-structured",sheets:sheets}));' +
+            '};';
+          var blob = new Blob([workerCode], { type: 'application/javascript' });
+          var url = URL.createObjectURL(blob);
+          return new Promise(function (resolve, reject) {
+            var w = new Worker(url);
+            w.onmessage = function (e) {
+              w.terminate(); URL.revokeObjectURL(url);
+              try {
+                var parsed = JSON.parse(e.data);
+                resolve(parsed);
+              } catch (err) {
+                resolve(e.data);
+              }
+            };
+            w.onerror = function (e) { w.terminate(); URL.revokeObjectURL(url); reject(new Error(e.message || 'worker-failed')); };
+            w.postMessage(new Uint8Array(buf), [buf]);
           });
-          return parts.join('\n\n');
         });
       }
 
@@ -2079,7 +2435,12 @@
           // Visible feedback: show a busy chip in the corner. Also update the
           // sr-only dropzoneText so screen readers announce the parse state.
           if (typeof showFileChip === 'function') showFileChip(label || 'Parsing...', true);
-          if (dropzoneText) dropzoneText.innerHTML = '<span class="spinner" aria-hidden="true"></span>' + (label || 'Parsing...');
+          if (dropzoneText) {
+            dropzoneText.textContent = '';
+            var spinEl = document.createElement('span'); spinEl.className = 'spinner'; spinEl.setAttribute('aria-hidden', 'true');
+            dropzoneText.appendChild(spinEl);
+            dropzoneText.appendChild(document.createTextNode(label || 'Parsing...'));
+          }
         } else {
           dropzone.classList.remove('is-busy');
           if (dropzoneText) dropzoneText.textContent = DROP_DEFAULT;
@@ -2111,7 +2472,7 @@
         if (!file) return;
         if (file.size > MAX_FILE_SIZE) {
           var mb = (file.size / 1024 / 1024).toFixed(1);
-          showToast('File too large (' + mb + ' MB). Maximum is 10 MB. Try splitting the document.', true);
+          showToast('File too large (' + mb + ' MB). Maximum is 50 MB. Try splitting the document.', true);
           return;
         }
         var ext = fileExt(file.name);
@@ -2120,8 +2481,45 @@
         fileInfo.classList.add('visible');
         setBusy(true, 'Parsing ' + ext.toUpperCase() + '...');
 
-        parseFile(file).then(function (text) {
-          input.value = text || '';
+        parseFile(file).then(function (result) {
+          // XLSX structured data path
+          if (result && typeof result === 'object' && result.type === 'xlsx-structured') {
+            _xlsxData = result;
+            _fullInputText = '';
+            _colSelection = {};
+            // Build text preview from first sheet
+            var preview = buildXlsxPreview(result);
+            if (preview.length > PREVIEW_LIMIT) {
+              input.value = preview.slice(0, PREVIEW_LIMIT) +
+                '\n\n--- Preview truncated. Click Sanitize to process the full file. ---';
+            } else {
+              input.value = preview;
+            }
+            // Initialize column selection with auto-detected PII columns
+            result.sheets.forEach(function (sheet) {
+              var sel = {};
+              sheet.headers.forEach(function (h, idx) {
+                sel[idx] = isPiiHeader(h);
+              });
+              _colSelection[sheet.name] = sel;
+            });
+            // Show the column picker
+            showColPicker();
+          } else {
+            // Normal text-based file (txt, docx, pdf)
+            _xlsxData = null;
+            _colSelection = {};
+            hideColPicker();
+            var text = (typeof result === 'string') ? result : String(result || '');
+            _fullInputText = text;
+            if (_fullInputText.length > PREVIEW_LIMIT) {
+              input.value = _fullInputText.slice(0, PREVIEW_LIMIT) +
+                '\n\n--- Preview truncated (' + (_fullInputText.length / 1024 / 1024).toFixed(1) +
+                ' MB total). Click Sanitize to process the full file. ---';
+            } else {
+              input.value = _fullInputText;
+            }
+          }
           // Programmatic .value set doesn't fire 'input' event — sync overlay
           // state and trigger activation manually.
           if (typeof refreshUnifiedInputState === 'function') refreshUnifiedInputState();
@@ -2194,6 +2592,10 @@
         e.preventDefault();
         e.stopPropagation();
         input.value = '';
+        _fullInputText = '';
+        _xlsxData = null;
+        _colSelection = {};
+        hideColPicker();
         currentFileName = null;
         if (fileInfo) { fileInfo.classList.remove('visible'); fileInfo.innerHTML = ''; }
         hideFileChip();
@@ -2506,7 +2908,7 @@
       }
       function addBulkFile(file) {
         if (bulkFiles.length >= BULK_MAX_FILES) { showToast('Bulk limit reached (' + BULK_MAX_FILES + ' files)', true); return false; }
-        if (file.size > MAX_FILE_SIZE) { showToast(file.name + ' exceeds 10 MB per-file limit', true); return false; }
+        if (file.size > MAX_FILE_SIZE) { showToast(file.name + ' exceeds 50 MB per-file limit', true); return false; }
         var total = bulkFiles.reduce(function (s, f) { return s + f.size; }, 0) + file.size;
         if (total > BULK_MAX_TOTAL) { showToast('Total batch exceeds 100 MB', true); return false; }
         bulkFiles.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 6), file: file, name: file.name, size: file.size, status: 'pending', sanitized: '', error: '' });
@@ -2639,7 +3041,10 @@
           var info = getCategoryInfo(cat);
           var group = document.createElement('div'); group.className = 'library-cat-group';
           var hd = document.createElement('div'); hd.className = 'library-cat-header';
-          hd.innerHTML = '<span>' + info.emoji + '</span><span>' + info.label + '</span><span class="library-cat-count">(' + ents.length + ')</span>';
+          var emojiSpan = document.createElement('span'); emojiSpan.textContent = info.emoji;
+          var labelSpan = document.createElement('span'); labelSpan.textContent = info.label;
+          var countSpan = document.createElement('span'); countSpan.className = 'library-cat-count'; countSpan.textContent = '(' + ents.length + ')';
+          hd.appendChild(emojiSpan); hd.appendChild(labelSpan); hd.appendChild(countSpan);
           group.appendChild(hd);
           ents.forEach(function (ent) {
             var row = document.createElement('div'); row.className = 'library-item' + (ent.enabled ? '' : ' disabled');
@@ -2953,34 +3358,44 @@
         r.onerror = function () { showToast('Could not read file', true); };
         r.readAsText(f);
       });
+      function sanitizeType(raw) {
+        return String(raw).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 30) || 'CUSTOM';
+      }
       function mergeImportedLibrary(p) {
         var added = 0;
-        // New entity-shape import
-        (p.entities || []).forEach(function (it) {
-          if (it && it.canonical && it.type) {
+        var MAX_IMPORT = 10000;
+        var entities = Array.isArray(p.entities) ? p.entities.slice(0, MAX_IMPORT) : [];
+        entities.forEach(function (it) {
+          if (it && typeof it.canonical === 'string' && it.canonical && it.type) {
+            var safeType = sanitizeType(it.type);
+            var safeAliases = Array.isArray(it.aliases)
+              ? it.aliases.filter(function (a) { return typeof a === 'string'; }).slice(0, 50)
+              : [];
+            var conf = typeof it.confidence === 'number' ? Math.max(0, Math.min(100, Math.round(it.confidence))) : 100;
             smartLibrary.entities.push({
               id: 'e-' + Math.random().toString(36).slice(2, 8),
-              canonical: it.canonical,
-              aliases: Array.isArray(it.aliases) ? it.aliases.slice() : [],
-              type: it.type,
-              placeholder: it.placeholder || ('[' + it.type + ']'),
-              confidence: typeof it.confidence === 'number' ? it.confidence : 100,
+              canonical: String(it.canonical).slice(0, 200),
+              aliases: safeAliases,
+              type: safeType,
+              placeholder: '[' + safeType + ']',
+              confidence: conf,
               sources: it.sources || 1,
               enabled: it.enabled !== false,
               createdAt: it.createdAt || new Date().toISOString(),
               lastSeen: it.lastSeen || new Date().toISOString(),
-              contextLabels: Array.isArray(it.contextLabels) ? it.contextLabels.slice() : []
+              contextLabels: Array.isArray(it.contextLabels) ? it.contextLabels.slice(0, 20) : []
             });
             added++;
           }
         });
-        // Backward-compat: old item-shape import
-        (p.items || []).forEach(function (it) {
-          if (it && it.text && it.category) {
+        var items = Array.isArray(p.items) ? p.items.slice(0, MAX_IMPORT) : [];
+        items.forEach(function (it) {
+          if (it && typeof it.text === 'string' && it.text && it.category) {
+            var safeType = sanitizeType(it.category);
             smartLibrary.entities.push({
               id: 'e-' + Math.random().toString(36).slice(2, 8),
-              canonical: it.text, aliases: [],
-              type: it.category, placeholder: '[' + it.category + ']',
+              canonical: String(it.text).slice(0, 200), aliases: [],
+              type: safeType, placeholder: '[' + safeType + ']',
               confidence: 100, sources: 1, enabled: it.enabled !== false,
               createdAt: it.createdAt ? new Date(it.createdAt).toISOString() : new Date().toISOString(),
               lastSeen: new Date().toISOString()
@@ -2988,8 +3403,12 @@
             added++;
           }
         });
-        (p.customCategories || []).forEach(function (c) {
-          if (typeof c === 'string' && smartLibrary.customCategories.indexOf(c) < 0) smartLibrary.customCategories.push(c);
+        var cats = Array.isArray(p.customCategories) ? p.customCategories.slice(0, 100) : [];
+        cats.forEach(function (c) {
+          if (typeof c === 'string') {
+            var safe = sanitizeType(c);
+            if (smartLibrary.customCategories.indexOf(safe) < 0) smartLibrary.customCategories.push(safe);
+          }
         });
         return added;
       }
@@ -3035,16 +3454,40 @@
         detectionCount.textContent = '(' + meta.length + ')';
         renderDetectionList();
       }
+      var _dlSorted = [];
+      var _dlRowH = 30;
       function renderDetectionList() {
-        detectionList.innerHTML = '';
-        var meta = (lastConfidenceMeta || []).slice().sort(function (a, b) { return b.score - a.score; });
-        if (!meta.length) {
+        while (detectionList.firstChild) detectionList.removeChild(detectionList.firstChild);
+        _dlSorted = (lastConfidenceMeta || []).slice().sort(function (a, b) { return b.score - a.score; });
+        if (!_dlSorted.length) {
           var empty = document.createElement('div'); empty.className = 'custom-empty';
           empty.textContent = 'No detections yet — sanitize some text first.';
           detectionList.appendChild(empty); return;
         }
-        meta.forEach(function (m) {
+        var spacer = document.createElement('div');
+        spacer.style.height = (_dlSorted.length * _dlRowH) + 'px';
+        spacer.style.position = 'relative';
+        detectionList.appendChild(spacer);
+        detectionList._spacer = spacer;
+        _dlPaint();
+        detectionList.removeEventListener('scroll', _dlOnScroll);
+        detectionList.addEventListener('scroll', _dlOnScroll);
+      }
+      function _dlOnScroll() { requestAnimationFrame(_dlPaint); }
+      function _dlPaint() {
+        var spacer = detectionList._spacer;
+        if (!spacer) return;
+        var scrollTop = detectionList.scrollTop;
+        var viewH = detectionList.clientHeight;
+        var first = Math.max(0, Math.floor(scrollTop / _dlRowH) - 5);
+        var last = Math.min(_dlSorted.length - 1, Math.ceil((scrollTop + viewH) / _dlRowH) + 5);
+        while (spacer.firstChild) spacer.removeChild(spacer.firstChild);
+        for (var i = first; i <= last; i++) {
+          var m = _dlSorted[i];
           var row = document.createElement('div'); row.className = 'detection-row';
+          row.style.position = 'absolute';
+          row.style.top = (i * _dlRowH) + 'px';
+          row.style.left = '0'; row.style.right = '0';
           var dot = document.createElement('span'); dot.className = 'dot dot-' + tierFor(m.score);
           var key = document.createElement('span'); key.className = 'detection-key';
           key.textContent = m.placeholder || ('?' + m.type + '?');
@@ -3054,8 +3497,8 @@
           var meta2 = document.createElement('span'); meta2.className = 'detection-meta';
           meta2.textContent = m.score + '%';
           row.appendChild(dot); row.appendChild(key); row.appendChild(val); row.appendChild(meta2);
-          detectionList.appendChild(row);
-        });
+          spacer.appendChild(row);
+        }
       }
 
       // Review modal — focused, keyboard-first card review.
@@ -3145,7 +3588,106 @@
       });
 
       // Refresh the confidence + detection panels after every sanitize.
-      cleanBtn.addEventListener('click', renderConfidence);
+      // renderConfidence is now called from _finishClean
+
+      // ---------- Category toggles ----------
+      var CAT_INFO = {
+        IBAN:     { label: 'IBAN',          example: 'GB29 NWBK 6016 1331 9268 19' },
+        CNPJ:     { label: 'CNPJ (Brazil)', example: '12.345.678/0001-95' },
+        CPF:      { label: 'CPF (Brazil)',  example: '123.456.789-09' },
+        SSN:      { label: 'SSN (US)',      example: '123-45-6789' },
+        EIN:      { label: 'EIN (US)',      example: '12-3456789' },
+        NIN:      { label: 'NI Number (UK)',example: 'AB 12 34 56 C' },
+        PAN:      { label: 'PAN (India)',   example: 'ABCDE1234F' },
+        VAT:      { label: 'EU VAT',        example: 'GB123456789' },
+        CARD:     { label: 'Credit Card',   example: '4111 1111 1111 1111' },
+        AADHAAR:  { label: 'Aadhaar (India)',example: '1234 5678 9012' },
+        INSEE:    { label: 'INSEE (France)',example: '185057800654321' },
+        ID:       { label: 'National ID',   example: '1234567890' },
+        TAX_ID:   { label: 'Tax ID (DE)',   example: '12345678901' },
+        PHONE:    { label: 'Phone Number',  example: '+44 7911 123456' },
+        ZIP:      { label: 'ZIP Code (US)', example: '90210' },
+        POSTCODE: { label: 'Postcode (UK)', example: 'BS1 4DJ' },
+        EMAIL:    { label: 'Email Address', example: 'john@example.com' },
+        DATE:     { label: 'Date',          example: '25/12/2024' },
+        NAME:     { label: 'Person Name',   example: 'Mr. John Smith' }
+      };
+
+      var _catSampleEls = {};
+      (function buildCategoryToggles() {
+        var container = document.getElementById('categoryToggles');
+        if (!container) return;
+        var seen = {};
+        var cats = [];
+        PATTERNS.forEach(function (p) { if (!seen[p.key]) { seen[p.key] = true; cats.push(p.key); } });
+        cats.push('NAME');
+        cats.forEach(function (key) {
+          var info = CAT_INFO[key] || { label: key, example: '' };
+          var row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:flex-start;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid var(--border)';
+          var sw = document.createElement('label');
+          sw.className = 'switch';
+          sw.style.cssText = 'margin-top:2px;flex-shrink:0';
+          var cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = isCatEnabled(key);
+          cb.addEventListener('change', function () {
+            if (cb.checked) delete disabledCategories[key];
+            else disabledCategories[key] = true;
+            saveDisabledCats();
+          });
+          var slider = document.createElement('span');
+          slider.className = 'slider';
+          sw.appendChild(cb);
+          sw.appendChild(slider);
+          var lbl = document.createElement('div');
+          lbl.style.cssText = 'display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;cursor:pointer';
+          lbl.addEventListener('click', function () { cb.click(); });
+          var nameRow = document.createElement('span');
+          nameRow.style.fontWeight = '600';
+          nameRow.textContent = info.label;
+          lbl.appendChild(nameRow);
+          var sampleEl = document.createElement('div');
+          sampleEl.style.cssText = 'font-size:11px;color:var(--muted);font-family:ui-monospace,Menlo,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+          sampleEl.textContent = info.example ? 'e.g. ' + info.example : '';
+          lbl.appendChild(sampleEl);
+          _catSampleEls[key] = sampleEl;
+          row.appendChild(sw);
+          row.appendChild(lbl);
+          container.appendChild(row);
+        });
+      })();
+
+      function updateCategorySamples() {
+        var meta = lastConfidenceMeta || [];
+        var samples = {};
+        var counts = {};
+        for (var i = 0; i < meta.length; i++) {
+          var m = meta[i];
+          var t = m.type;
+          if (!counts[t]) { counts[t] = 0; samples[t] = []; }
+          counts[t]++;
+          if (samples[t].length < 3) {
+            var v = m.value;
+            if (v.length > 30) v = v.slice(0, 27) + '...';
+            if (samples[t].indexOf(v) === -1) samples[t].push(v);
+          }
+        }
+        for (var key in _catSampleEls) {
+          var el = _catSampleEls[key];
+          var info = CAT_INFO[key] || { label: key, example: '' };
+          if (counts[key]) {
+            el.textContent = counts[key] + ' found: ' + samples[key].join(' | ');
+            el.style.color = 'var(--text)';
+          } else if (!isCatEnabled(key)) {
+            el.textContent = 'disabled';
+            el.style.color = 'var(--muted)';
+          } else {
+            el.textContent = info.example ? 'e.g. ' + info.example : 'no matches';
+            el.style.color = 'var(--muted)';
+          }
+        }
+      }
 
       // ---------- Init + test hook ----------
       (function init() {
