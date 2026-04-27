@@ -1,0 +1,3267 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Mask sensitive data before you paste it into AI. Restore the originals from the AI's reply. Runs entirely in your browser.">
+  <meta name="theme-color" content="#1B3A5C" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0A0E14" media="(prefers-color-scheme: dark)">
+  <meta property="og:title" content="SafeSend — Mask before. Restore after.">
+  <meta property="og:description" content="Detects names, IBANs, SSNs, cards, phones, and more — in 21 languages. Runs entirely in your browser. Nothing is uploaded.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <title>SafeSend — Mask before. Restore after.</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #ffffff;
+      --surface: #f8fafc;
+      --surface-2: #eff6ff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #1e40af;
+      --accent-hover: #1e3a8a;
+      --accent-soft: #eff6ff;
+      --success: #059669;
+      --danger: #dc2626;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-lg: 0 10px 30px rgba(15, 23, 42, 0.08);
+    }
+
+    [data-theme="dark"] {
+      --bg: #0a0a0f;
+      --surface: #14141c;
+      --surface-2: #1c1c28;
+      --border: #2a2a35;
+      --text: #e8e8ec;
+      --muted: #8a8a96;
+      --accent: #6366f1;
+      --accent-hover: #818cf8;
+      --accent-soft: #1e1b3a;
+      --success: #10b981;
+      --danger: #f87171;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+      --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.5);
+    }
+
+    html, body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.6;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 200ms ease, color 200ms ease;
+    }
+
+    /* Body is a vertical flex stack: sticky topbar, page (grows), footer. */
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    .theme-toggle {
+      width: 40px; height: 40px;
+      display: inline-flex;
+      align-items: center; justify-content: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--text);
+      cursor: pointer;
+      transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease, transform 120ms ease;
+    }
+    .theme-toggle:hover { background: var(--surface-2); }
+    .theme-toggle:active { transform: scale(0.95); }
+    .theme-toggle svg { width: 18px; height: 18px; }
+    .theme-toggle .icon-sun { display: none; }
+    .theme-toggle .icon-moon { display: block; }
+    [data-theme="dark"] .theme-toggle .icon-sun { display: block; }
+    [data-theme="dark"] .theme-toggle .icon-moon { display: none; }
+
+    .panel {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+      transition: background-color 200ms ease, border-color 200ms ease;
+    }
+
+    .field { margin-bottom: 16px; }
+
+    .field-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 8px;
+      letter-spacing: 0.01em;
+    }
+
+    .dropzone {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 96px;
+      padding: 16px;
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 14px;
+      text-align: center;
+      cursor: pointer;
+      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    }
+    .dropzone:hover { border-color: var(--accent); color: var(--text); }
+    .dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .dropzone.is-drag {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .dropzone.is-busy { pointer-events: none; opacity: 0.7; }
+
+    .dropzone-icon { width: 22px; height: 22px; flex-shrink: 0; }
+
+    .file-info {
+      margin-top: 8px;
+      font-size: 13px;
+      color: var(--muted);
+      display: none;
+    }
+    .file-info.visible { display: block; }
+    .file-info strong { color: var(--text); font-weight: 600; }
+
+    .spinner {
+      width: 16px; height: 16px;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 700ms linear infinite;
+      display: inline-block;
+      vertical-align: middle;
+      margin-inline-end: 6px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    textarea {
+      width: 100%;
+      min-height: 240px;
+      padding: 12px 14px;
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 14px;
+      line-height: 1.7;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      resize: vertical;
+      transition: border-color 120ms ease, box-shadow 120ms ease, background-color 200ms ease, color 200ms ease;
+    }
+    textarea::placeholder { color: var(--muted); opacity: 1; }
+    textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    textarea[readonly] { background: var(--surface); cursor: default; }
+
+    .actions { display: flex; justify-content: center; gap: 10px; margin: 16px 0; }
+
+    .btn {
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 12px 24px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      min-height: 44px;
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+    }
+    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-primary { background: var(--accent); color: #ffffff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-primary:active:not(:disabled) { transform: scale(0.98); }
+
+    .btn-secondary {
+      background: transparent;
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    .btn-secondary:hover:not(:disabled) { background: var(--accent-soft); }
+    .btn-secondary.copied { color: var(--success); border-color: var(--success); }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--muted);
+      border-color: var(--border);
+    }
+    .btn-ghost:hover:not(:disabled) { background: var(--surface); color: var(--text); }
+
+    .output-section { display: none; }
+    .output-section.visible { display: block; animation: fadeIn 150ms ease both; }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+    .stats {
+      display: inline-block;
+      padding: 6px 12px;
+      background: var(--surface);
+      border-radius: 8px;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 12px;
+      transition: background-color 200ms ease, color 200ms ease;
+    }
+    .stats.has-items { color: var(--accent); background: var(--accent-soft); }
+
+    .output-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    footer {
+      text-align: center;
+      margin-top: 32px;
+      padding-top: 24px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.8;
+    }
+    footer p { margin-bottom: 4px; }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(20px);
+      background: var(--text);
+      color: var(--bg);
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: var(--shadow-lg);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 180ms ease;
+      max-width: calc(100vw - 32px);
+      text-align: center;
+    }
+    .toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toast.error { background: var(--danger); color: #ffffff; }
+
+    .help-text {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 6px;
+      line-height: 1.5;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px; height: 1px;
+      padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0,0,0,0);
+      white-space: nowrap; border: 0;
+    }
+
+    .mode-toggle { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 3px; gap: 2px; }
+    .mode-btn { font: inherit; font-size: 13px; font-weight: 600; background: transparent; color: var(--muted); border: none; border-radius: 999px; padding: 6px 14px; min-height: 32px; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+    .mode-btn:hover { color: var(--text); }
+    .mode-btn.active { background: var(--bg); color: var(--accent); box-shadow: var(--shadow); }
+    .mode-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .session-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 16px; font-size: 13px; color: var(--muted); transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease; }
+    .session-restore { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+    .session-warn { background: #fef3c7; border-color: #f59e0b; color: #b45309; }
+    .session-danger { background: #fee2e2; border-color: var(--danger); color: var(--danger); }
+    [data-theme="dark"] .session-warn { background: #422006; color: #fbbf24; }
+    [data-theme="dark"] .session-danger { background: #3f1212; color: #fca5a5; }
+    .session-info { display: flex; align-items: center; gap: 8px; }
+    .session-actions { display: flex; gap: 12px; }
+    .link-btn { background: transparent; border: none; color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: underline; padding: 0; }
+    .link-btn:hover { opacity: 0.8; }
+    .link-btn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 4px; }
+
+    .tabs { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+    .tab { font: inherit; font-size: 14px; font-weight: 600; background: transparent; color: var(--muted); border: none; border-bottom: 2px solid transparent; padding: 10px 16px; margin-bottom: -1px; cursor: pointer; transition: color 150ms ease, border-color 150ms ease; }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+    .pane { display: none; }
+    .pane.active { display: block; animation: fadeIn 150ms ease both; }
+
+    .modal { position: fixed; inset: 0; z-index: 100; display: none; }
+    .modal.visible { display: flex; align-items: center; justify-content: center; padding: 20px; animation: fadeIn 150ms ease both; }
+    .modal-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.5); }
+    .modal-content { position: relative; background: var(--bg); border: 1px solid var(--border); border-radius: 16px; padding: 24px; max-width: 520px; width: 100%; max-height: calc(100vh - 40px); overflow-y: auto; box-shadow: var(--shadow-lg); }
+    .modal-content h3 { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+    .modal-meta { font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+    .modal-body { font-size: 14px; line-height: 1.65; margin-bottom: 16px; color: var(--text); }
+    .modal-body p + p { margin-top: 10px; }
+    .modal-body ul { padding-left: 20px; margin: 8px 0; }
+    .modal-body code, .pane code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--surface); padding: 1px 6px; border-radius: 4px; color: var(--accent); }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+    .mappings-list { max-height: 360px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 16px; }
+    .mapping-row { display: grid; grid-template-columns: 130px 1fr; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; align-items: center; }
+    .mapping-row:last-child { border-bottom: none; }
+    .mapping-key { color: var(--accent); font-weight: 600; }
+    .mapping-val { color: var(--text); word-break: break-all; }
+
+    .custom-section { background: var(--bg); border: 1px solid var(--border); border-radius: 16px; margin-top: 16px; box-shadow: var(--shadow); transition: background-color 200ms ease, border-color 200ms ease; }
+    .custom-section > summary { list-style: none; cursor: pointer; padding: 16px 24px; font-size: 14px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 10px; }
+    .custom-section > summary::-webkit-details-marker { display: none; }
+    .custom-section > summary::before { content: '▶'; font-size: 10px; color: var(--muted); transition: transform 150ms ease; }
+    .custom-section[open] > summary::before { transform: rotate(90deg); }
+    .muted-count { color: var(--muted); font-weight: 400; font-size: 13px; }
+    .custom-content { padding: 0 24px 20px; }
+    .custom-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .custom-row { display: grid; grid-template-columns: 36px 1fr 130px 32px; gap: 10px; align-items: center; padding: 8px 12px; background: var(--surface); border-radius: 8px; font-size: 13px; }
+    .custom-row code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--text); background: transparent; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .custom-label-pill { color: var(--accent); font-weight: 600; font-size: 12px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .custom-empty { font-size: 13px; color: var(--muted); text-align: center; padding: 12px; }
+    .custom-add { display: grid; grid-template-columns: 1fr 150px auto; gap: 8px; align-items: center; }
+    .custom-add input { font: inherit; font-size: 13px; padding: 9px 11px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); transition: border-color 120ms ease, box-shadow 120ms ease; }
+    .custom-add input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .custom-add input.invalid { border-color: var(--danger); }
+    .custom-error { font-size: 12px; color: var(--danger); margin-top: 8px; min-height: 16px; }
+    .icon-btn { background: transparent; border: none; color: var(--muted); cursor: pointer; padding: 4px 6px; line-height: 1; border-radius: 4px; font-size: 14px; }
+    .icon-btn:hover { color: var(--danger); background: var(--bg); }
+
+    .switch { position: relative; display: inline-block; width: 32px; height: 18px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider { position: absolute; cursor: pointer; inset: 0; background: var(--border); border-radius: 999px; transition: background-color 150ms ease; }
+    .slider::before { position: absolute; content: ''; height: 14px; width: 14px; left: 2px; top: 2px; background: var(--bg); border-radius: 50%; transition: transform 150ms ease; }
+    .switch input:checked + .slider { background: var(--accent); }
+    .switch input:checked + .slider::before { transform: translateX(14px); }
+    .switch input:focus-visible + .slider { box-shadow: 0 0 0 3px var(--accent-soft); }
+
+    .bulk-toggle { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+    .bulk-panel { margin-top: 14px; }
+    .bulk-progress { padding: 10px 12px; margin-bottom: 12px; background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 10px; }
+    .bulk-progress[hidden] { display: none; }
+    .bulk-progress-label { font-size: 13px; color: var(--accent); font-weight: 600; margin-bottom: 6px; }
+    .bulk-progress-track { height: 6px; background: var(--bg); border-radius: 999px; overflow: hidden; }
+    .bulk-progress-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 999px; transition: width 200ms ease; }
+    .bulk-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .bulk-row { display: grid; grid-template-columns: 26px 1fr 32px; gap: 10px; align-items: center; padding: 8px 12px; background: var(--surface); border-radius: 8px; font-size: 13px; }
+    .bulk-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bulk-meta { color: var(--muted); font-size: 12px; }
+    .bulk-status-icon { display: inline-flex; align-items: center; justify-content: center; font-size: 14px; }
+    .bulk-pending { color: var(--muted); }
+    .bulk-processing { color: var(--accent); animation: spin 1.5s linear infinite; }
+    .bulk-done { color: var(--success); }
+    .bulk-error { color: var(--danger); }
+
+    /* Smart Learn — emerald accent, distinct from indigo */
+    :root { --smart-bg: #ecfdf5; --smart-border: #6ee7b7; --smart-accent: #059669; --smart-accent-strong: #047857; }
+    [data-theme="dark"] { --smart-bg: #022c22; --smart-border: #064e3b; --smart-accent: #34d399; --smart-accent-strong: #6ee7b7; }
+    .smart-section { background: var(--smart-bg); border: 1px solid var(--smart-border); border-radius: 16px; padding: 20px 24px; margin-top: 16px; box-shadow: var(--shadow); transition: background-color 200ms ease, border-color 200ms ease; }
+    .smart-header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .smart-icon { width: 32px; height: 32px; color: var(--smart-accent); flex-shrink: 0; }
+    .smart-icon.pulse { animation: smartPulse 1s ease-in-out 1; }
+    @keyframes smartPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+    .smart-title { flex: 1; min-width: 200px; }
+    .smart-title h2 { font-size: 18px; font-weight: 700; color: var(--text); margin: 0 0 2px; }
+    .smart-tagline { font-size: 13px; color: var(--muted); margin: 0; }
+    .smart-count { background: var(--smart-accent); color: #fff; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .smart-hint { margin-top: 12px; font-size: 13px; color: var(--smart-accent-strong); padding: 10px 12px; background: rgba(16,185,129,0.08); border-radius: 8px; border: 1px dashed var(--smart-border); }
+    [data-theme="dark"] .smart-hint { background: rgba(52,211,153,0.10); color: var(--smart-accent-strong); }
+
+    /* Selection popup */
+    .learn-popup { position: absolute; z-index: 200; background: var(--bg); border: 1px solid var(--smart-border); border-radius: 12px; padding: 14px; box-shadow: var(--shadow-lg); width: 320px; max-width: calc(100vw - 24px); animation: fadeIn 150ms ease both; }
+    .learn-popup-text { font-size: 12px; color: var(--muted); margin-bottom: 6px; word-break: break-word; }
+    .learn-popup-text b { color: var(--text); font-weight: 600; font-style: italic; }
+    .learn-popup-suggested { font-size: 12px; color: var(--smart-accent-strong); font-weight: 600; margin-bottom: 10px; }
+    .learn-popup-cats { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; margin-bottom: 12px; }
+    .cat-btn { font: inherit; font-size: 12px; font-weight: 500; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 6px 8px; border-radius: 8px; cursor: pointer; text-align: center; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
+    .cat-btn:hover { background: var(--smart-bg); border-color: var(--smart-border); }
+    .cat-btn.selected { background: var(--smart-accent); color: #fff; border-color: var(--smart-accent); }
+    .cat-btn:focus-visible { outline: 2px solid var(--smart-accent); outline-offset: 2px; }
+    .learn-popup-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .learn-popup-actions .btn { padding: 8px 14px; min-height: 36px; font-size: 13px; }
+    .learn-popup-actions .btn-primary { background: var(--smart-accent); }
+    .learn-popup-actions .btn-primary:hover:not(:disabled) { background: var(--smart-accent-strong); }
+    .learn-popup-context { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text); display: flex; align-items: center; gap: 8px; }
+    .learn-popup-context input { margin: 0; }
+
+    /* Library */
+    .library-section { background: var(--bg); border: 1px solid var(--border); border-radius: 16px; margin-top: 12px; box-shadow: var(--shadow); }
+    .library-section > summary { list-style: none; cursor: pointer; padding: 14px 24px; font-size: 14px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 10px; }
+    .library-section > summary::-webkit-details-marker { display: none; }
+    .library-section > summary::before { content: '▶'; font-size: 10px; color: var(--muted); transition: transform 150ms ease; }
+    .library-section[open] > summary::before { transform: rotate(90deg); }
+    .library-content { padding: 0 24px 18px; }
+    .library-cat-group { margin-bottom: 14px; }
+    .library-cat-group:last-child { margin-bottom: 0; }
+    .library-cat-header { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .library-cat-header .library-cat-count { color: var(--muted); font-weight: 400; font-size: 12px; }
+    .library-item { display: grid; grid-template-columns: 36px 1fr auto auto; gap: 8px; align-items: center; padding: 6px 10px; background: var(--surface); border-radius: 6px; font-size: 13px; margin-bottom: 4px; }
+    .library-item-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+    .library-item.disabled .library-item-text { color: var(--muted); text-decoration: line-through; }
+    .library-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+    .library-actions .btn { padding: 8px 14px; min-height: 36px; font-size: 13px; }
+
+    .confidence-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;margin-bottom:12px;background:var(--surface);border:1px solid var(--border);border-radius:10px;font-size:13px}
+    .conf-pill{padding:3px 10px;border-radius:999px;font-weight:600;font-size:12px}
+    .conf-high{background:#d1fae5;color:#065f46}.conf-med{background:#fef3c7;color:#92400e}.conf-low{background:#fed7aa;color:#9a3412}
+    [data-theme="dark"] .conf-high{background:#064e3b;color:#6ee7b7}[data-theme="dark"] .conf-med{background:#422006;color:#fbbf24}[data-theme="dark"] .conf-low{background:#431407;color:#fdba74}
+    .confidence-bar .link-btn{margin-left:auto;color:var(--accent)}
+    .detection-panel{margin-top:14px;background:var(--bg);border:1px solid var(--border);border-radius:12px}
+    .detection-panel>summary{list-style:none;cursor:pointer;padding:12px 16px;font-size:13px;font-weight:600;color:var(--text);display:flex;align-items:center;gap:8px}
+    .detection-panel>summary::-webkit-details-marker{display:none}
+    .detection-panel>summary::before{content:'▶';font-size:10px;color:var(--muted);transition:transform 150ms ease}
+    .detection-panel[open]>summary::before{transform:rotate(90deg)}
+    .detection-list{padding:0 16px 14px;max-height:320px;overflow-y:auto}
+    .detection-row{display:grid;grid-template-columns:14px 110px 1fr auto;gap:8px;align-items:center;padding:6px 8px;background:var(--surface);border-radius:6px;font-size:12px;margin-bottom:4px;font-family:ui-monospace,Menlo,Consolas,monospace}
+    .detection-row .dot{width:8px;height:8px;border-radius:50%}
+    .dot-high{background:#10b981}.dot-med{background:#f59e0b}.dot-low{background:#f97316}
+    .detection-key{color:var(--accent);font-weight:600}
+    .detection-val{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+    .detection-meta{color:var(--muted);font-size:11px}
+    .review-modal-content{max-width:560px}
+    .review-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+    .review-body{background:var(--surface);padding:16px;border-radius:10px;margin-bottom:12px;min-height:180px}
+    .review-context{font-size:13px;color:var(--muted);margin-bottom:12px;line-height:1.6}
+    .review-context mark{background:var(--smart-bg);color:var(--smart-accent-strong);padding:1px 4px;border-radius:3px;font-weight:600}
+    .review-detected{font-size:16px;font-weight:600;color:var(--text);margin-bottom:4px;word-break:break-word}
+    .review-suggested{font-size:13px;color:var(--accent);margin-bottom:10px}
+    .review-reasons{font-size:12px;color:var(--text);margin-bottom:14px}
+    .review-reasons div{margin-bottom:2px}
+    .review-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+    .review-actions .btn{flex:1 1 auto;min-width:100px}
+    .review-progressbar{height:4px;background:var(--border);border-radius:999px;overflow:hidden;margin-bottom:12px}
+    .review-progressbar-fill{height:100%;background:var(--accent);transition:width 200ms ease}
+    .review-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    .review-shortcuts{font-size:11px;color:var(--muted)}
+    kbd{background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px}
+
+    .output-disclaimer {
+      display: flex; align-items: flex-start; gap: 8px;
+      padding: 10px 12px; margin-bottom: 12px;
+      background: #fef3c7; border: 1px solid #fde68a;
+      border-radius: 8px; font-size: 13px; color: #92400e;
+      line-height: 1.5;
+    }
+    .output-disclaimer strong { font-weight: 600; }
+    [data-theme="dark"] .output-disclaimer {
+      background: #422006; border-color: #78350f; color: #fbbf24;
+    }
+
+    /* FIX 2 — Smart Learn tip (one-time, library-empty only). */
+    .smart-learn-tip {
+      display: flex; align-items: flex-start; gap: 8px;
+      padding: 10px 12px; margin-bottom: 12px;
+      background: var(--accent-soft); border: 1px solid var(--accent);
+      border-radius: 8px; font-size: 13px; color: var(--accent);
+      line-height: 1.5;
+    }
+    .smart-learn-tip[hidden] { display: none; }
+    .smart-learn-tip-text { flex: 1; }
+    .smart-learn-tip-text strong { font-weight: 600; }
+    .smart-learn-tip-close {
+      background: transparent; border: none; color: var(--accent);
+      cursor: pointer; padding: 0 6px; font-size: 16px; line-height: 1;
+      border-radius: 4px;
+    }
+    .smart-learn-tip-close:hover { background: rgba(0, 0, 0, 0.06); }
+    [data-theme="dark"] .smart-learn-tip-close:hover { background: rgba(255, 255, 255, 0.08); }
+    .smart-learn-tip-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    [hidden] { display: none !important; }
+
+    /* --- Sticky full-width topbar --- */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      width: 100%;
+      height: 64px;
+      padding: 0 24px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      transition: background-color 200ms ease, border-color 200ms ease;
+    }
+    .brand-mark { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); }
+    .brand-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
+    .brand-logo { width: 28px; height: 28px; display: block; flex-shrink: 0; }
+    .brand-name { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
+    .topbar-controls { display: flex; align-items: center; gap: 8px; }
+
+    /* --- Centered page wrapper --- */
+    .page {
+      width: 100%;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 80px 24px;
+      flex: 1 0 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    /* Make every direct child of .page span the centered column. */
+    .page > * { width: 100%; }
+
+    /* --- Hero (initial-load focal point) --- */
+    .hero {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+    .hero-headline { font-size: 48px; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; color: var(--text); margin-bottom: 12px; }
+    .hero-sub { font-size: 18px; line-height: 1.55; color: var(--muted); margin-bottom: 48px; }
+
+    /* Unified drop-zone + textarea hybrid */
+    .unified-input-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 600px;
+      margin: 0 auto;
+      border: 2px dashed var(--border);
+      border-radius: 16px;
+      background: var(--bg);
+      transition: border-color 200ms ease, background-color 200ms ease, box-shadow 200ms ease;
+    }
+    .unified-input-wrap.is-drag {
+      border-style: dashed;
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .unified-input-wrap.has-content,
+    .unified-input-wrap.is-focus {
+      border-style: solid;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    .unified-input-wrap.is-busy { pointer-events: none; opacity: 0.85; }
+
+    .unified-input-wrap textarea#input {
+      display: block;
+      width: 100%;
+      min-height: 200px;
+      /* Top padding clears the corner paperclip / file chip (12px from top + ~28px button + 8px breathing). */
+      padding: 48px 22px 22px;
+      border: none;
+      border-radius: 16px;
+      background: transparent;
+      resize: vertical;
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 14px;
+      line-height: 1.7;
+      color: var(--text);
+      box-shadow: none;
+    }
+    .unified-input-wrap textarea#input:focus { outline: none; box-shadow: none; border: none; }
+    .unified-input-wrap textarea#input::placeholder {
+      color: var(--muted);
+      opacity: 0.6;
+      font-size: 16px;
+    }
+
+    /* Corner paperclip — discoverable but unobtrusive. */
+    .input-paperclip {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 2;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px;
+      background: transparent;
+      border: none;
+      border-radius: 8px;
+      color: var(--muted);
+      cursor: pointer;
+      transition: color 150ms ease, background-color 150ms ease;
+    }
+    .input-paperclip:hover { color: var(--accent); background: var(--surface); }
+    .input-paperclip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .input-paperclip svg { width: 20px; height: 20px; display: block; }
+    .input-paperclip[hidden] { display: none; }
+
+    /* File chip — replaces the paperclip after a successful upload. */
+    .input-file-chip {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 2;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 4px 4px 10px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      border-radius: 999px;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 500;
+      max-width: calc(100% - 24px);
+      overflow: hidden;
+    }
+    .input-file-chip[hidden] { display: none; }
+    .file-chip-text {
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      max-width: 320px; display: inline-block; vertical-align: middle;
+    }
+    .file-chip-text .spinner { vertical-align: -3px; margin-right: 4px; border-top-color: var(--accent); }
+    .file-chip-remove {
+      background: transparent;
+      border: none;
+      color: var(--accent);
+      cursor: pointer;
+      padding: 0 6px;
+      border-radius: 999px;
+      font-size: 16px;
+      line-height: 1;
+      transition: background-color 120ms ease;
+    }
+    .file-chip-remove:hover { background: rgba(0, 0, 0, 0.08); }
+    [data-theme="dark"] .file-chip-remove:hover { background: rgba(255, 255, 255, 0.1); }
+    .file-chip-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    .hero-link { margin: 16px 0 0; font-size: 14px; color: var(--muted); text-align: center; }
+    .hero-link button { background: transparent; border: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; padding: 4px 6px; border-radius: 4px; }
+    .hero-link button:hover { color: var(--accent); }
+    .hero-link button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* Inline Sanitize/Clear buttons that appear right under the unified input on activation */
+    .hero-actions { display: flex; justify-content: center; gap: 10px; margin: 18px auto 0; max-width: 600px; }
+    .hero-actions .btn { min-width: 160px; }
+
+    /* App body — everything that fades in after first interaction. */
+    #appBody { margin-top: 48px; }
+    #appBody > * { width: 100%; }
+
+    /* --- Progressive disclosure ---
+       Initial state: the only visible elements are the topbar (logo + mode
+       toggle + theme toggle), the hero (headline + sub + unified input +
+       "or try with example" link). Everything else hides until first
+       interaction. The mode toggle stays visible so users who want Restore
+       Mode can enable it before pasting. */
+    body[data-state="initial"] #appBody,
+    body[data-state="initial"] .hero-actions,
+    body[data-state="initial"] footer {
+      display: none !important;
+    }
+
+    /* When activated, fade in the previously-hidden blocks. */
+    @keyframes fadeInUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    body[data-state="active"] #appBody,
+    body[data-state="active"] .hero-actions,
+    body[data-state="active"] footer {
+      animation: fadeInUp 200ms ease-out both;
+    }
+
+    /* Trust strip in footer (moved from hero) */
+    .trust-strip-footer { display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+    .trust-strip-footer span { white-space: nowrap; }
+
+    @media (max-width: 600px) {
+      .topbar { height: 56px; padding: 0 16px; }
+      .brand-name { font-size: 16px; }
+      .brand-logo { width: 26px; height: 26px; }
+      .page { padding: 56px 16px; }
+      #appBody { margin-top: 36px; }
+      .hero-headline { font-size: 32px; }
+      .hero-sub { font-size: 16px; margin-bottom: 36px; }
+      .unified-input-wrap { max-width: 100%; }
+      .unified-input-wrap textarea#input { min-height: 180px; padding: 44px 16px 18px; font-size: 13px; }
+      .unified-input-wrap textarea#input::placeholder { font-size: 14px; }
+      .input-paperclip { top: 10px; left: 10px; }
+      .input-file-chip { top: 10px; left: 10px; max-width: calc(100% - 20px); }
+      .file-chip-text { max-width: 220px; }
+      .hero-actions { flex-direction: column; align-items: stretch; }
+      .hero-actions .btn { width: 100%; min-width: 0; }
+      .panel { padding: 16px; }
+      textarea { font-size: 13px; }
+      .btn { padding: 12px 18px; font-size: 14px; width: 100%; }
+      .actions { display: block; }
+      .output-actions .btn { flex: 1 1 100%; }
+      .mode-toggle { font-size: 12px; }
+      .mode-btn { padding: 6px 10px; }
+    }
+
+    @media (max-width: 380px) {
+      .hero-headline { font-size: 28px; }
+      .topbar { padding: 0 12px; }
+      .topbar-controls { gap: 4px; }
+      /* Hide the mode-toggle text labels on very narrow screens to keep the topbar clean */
+      .mode-btn { padding: 6px 8px; font-size: 11px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition: none !important;
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body data-state="initial">
+  <header class="topbar">
+    <a class="brand-mark" href="#" aria-label="SafeSend home">
+      <svg class="brand-logo" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect x="2" y="2" width="28" height="28" rx="7" fill="#1B3A5C"/>
+        <path d="M8 12 L24 12 L24 22 L8 22 Z" fill="none" stroke="#FAFAF7" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M8 12 L16 18 L24 12" fill="none" stroke="#FAFAF7" stroke-width="1.5" stroke-linejoin="round"/>
+        <circle cx="22" cy="20" r="2.6" fill="#5B8BFF"/>
+      </svg>
+      <span class="brand-name">SafeSend</span>
+    </a>
+    <div class="topbar-controls">
+      <div class="mode-toggle" role="radiogroup" aria-label="Sanitization mode">
+        <button id="modeAnon" class="mode-btn active" type="button" role="radio" aria-checked="true">🔒 Anonymous</button>
+        <button id="modeRestore" class="mode-btn" type="button" role="radio" aria-checked="false">🔄 Restore</button>
+      </div>
+      <button id="themeToggle" class="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle dark mode">
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="page">
+    <section class="hero">
+      <h1 class="hero-headline">Mask before. Restore after.</h1>
+      <p class="hero-sub">Privacy for your data before any AI sees it.</p>
+      <div id="dropzone" class="unified-input-wrap" aria-label="Drop a file or paste your text">
+        <button id="browseBtn" class="input-paperclip" type="button" title="Upload file (.txt, .docx, .pdf, .xlsx)" aria-label="Upload file">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+          </svg>
+        </button>
+        <div id="fileChip" class="input-file-chip" hidden>
+          <span id="fileChipText" class="file-chip-text"></span>
+          <button id="fileChipRemove" class="file-chip-remove" type="button" aria-label="Remove uploaded file" title="Remove file">×</button>
+        </div>
+        <span id="dropzoneText" class="sr-only" aria-live="polite">Drop a file or paste your text</span>
+        <textarea id="input" spellcheck="false" placeholder="Paste your text here, or click 📎 to upload a file" aria-label="Original text"></textarea>
+      </div>
+      <input id="fileInput" type="file" class="sr-only" accept=".txt,.docx,.pdf,.xlsx,.xls,text/plain">
+      <div class="hero-actions">
+        <button id="cleanBtn" class="btn btn-primary" type="button">Sanitize Now</button>
+        <button id="clearBtn" class="btn btn-ghost" type="button">Clear</button>
+      </div>
+      <p class="hero-link"><button id="ctaExample" type="button">or try with example →</button></p>
+    </section>
+
+    <div id="appBody">
+
+    <div id="sessionBar" class="session-bar" aria-live="polite">
+      <span id="sessionInfo" class="session-info">🔒 Anonymous mode · No data retained</span>
+      <div id="sessionActions" class="session-actions" hidden>
+        <button id="viewMappingsBtn" class="link-btn" type="button">View</button>
+        <button id="clearSessionBtn" class="link-btn" type="button">Clear</button>
+      </div>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button id="tabSanitize" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="paneSanitize">Sanitize</button>
+      <button id="tabRestore" class="tab" type="button" role="tab" aria-selected="false" aria-controls="paneRestore" hidden>Restore</button>
+    </div>
+
+    <main>
+      <section id="paneSanitize" class="pane active" role="tabpanel" aria-labelledby="tabSanitize">
+        <div class="panel">
+          <div id="fileInfo" class="file-info" aria-live="polite"></div>
+
+          <section class="output-section" id="outputSection" aria-live="polite">
+            <div id="confidenceBar" class="confidence-bar" hidden>
+              <span class="conf-pill conf-high"   id="confHigh">🟢 0 confident</span>
+              <span class="conf-pill conf-med"    id="confMed">🟡 0 medium</span>
+              <span class="conf-pill conf-low"    id="confLow">🟠 0 needs review</span>
+              <button id="reviewBtn" class="link-btn" type="button">Open Review Panel</button>
+            </div>
+            <p class="output-disclaimer" role="note">
+              <strong>Always review the output before sending.</strong>&nbsp;Detection is best-effort — false negatives are possible.
+            </p>
+            <div id="smartLearnTip" class="smart-learn-tip" hidden role="note">
+              <span class="smart-learn-tip-text">💡 <strong>Tip:</strong> Highlight any word in the output that wasn't caught — SafeSend will remember it forever.</span>
+              <button id="smartLearnTipClose" class="smart-learn-tip-close" type="button" aria-label="Dismiss tip" title="Dismiss">×</button>
+            </div>
+            <div class="field">
+              <label class="field-label" for="output">Sanitized Text</label>
+              <textarea id="output" readonly spellcheck="false" placeholder="Sanitized text will appear here" aria-label="Sanitized Text"></textarea>
+            </div>
+            <div class="stats" id="stats">0 sensitive items hidden</div>
+            <div class="output-actions">
+              <button id="copyBtn" class="btn btn-secondary" type="button">📋 Copy Sanitized Text</button>
+              <button id="copyPromptBtn" class="btn btn-secondary" type="button" hidden title="Copies a one-line instruction telling the AI to keep the bracketed tokens intact, followed by the sanitized text — paste this whole block into ChatGPT / Claude / Gemini.">🤖 Copy AI Prompt Template</button>
+              <button id="downloadBtn" class="btn btn-secondary" type="button">⬇ Download Sanitized File</button>
+            </div>
+            <details id="detectionPanel" class="detection-panel" hidden>
+              <summary>📊 Detection breakdown <span class="muted-count" id="detectionCount"></span></summary>
+              <div id="detectionList" class="detection-list"></div>
+            </details>
+          </section>
+
+          <div class="bulk-toggle">
+            <label class="switch"><input type="checkbox" id="bulkToggle" aria-label="Bulk mode"><span class="slider"></span></label>
+            <span>Bulk mode — process up to 50 files into one ZIP</span>
+          </div>
+          <div class="bulk-panel" id="bulkPanel" hidden>
+            <div id="bulkProgress" class="bulk-progress" hidden aria-live="polite">
+              <div class="bulk-progress-label" id="bulkProgressLabel">Processing 0 of 0 files...</div>
+              <div class="bulk-progress-track"><div id="bulkProgressFill" class="bulk-progress-fill"></div></div>
+            </div>
+            <div class="bulk-list" id="bulkList"></div>
+            <div class="output-actions">
+              <button id="bulkSanitizeBtn" class="btn btn-primary" type="button" disabled>Sanitize All</button>
+              <button id="bulkDownloadBtn" class="btn btn-secondary" type="button" disabled>⬇ Download All as ZIP</button>
+              <button id="bulkClearBtn" class="btn btn-ghost" type="button">Clear queue</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="paneRestore" class="pane" role="tabpanel" aria-labelledby="tabRestore">
+        <div class="panel">
+          <p class="help-text" style="margin-bottom:14px">
+            Paste an AI response that contains numbered placeholders (e.g. <code style="font-family:ui-monospace,Menlo,Consolas,monospace">[NAME_1]</code>, <code style="font-family:ui-monospace,Menlo,Consolas,monospace">[PHONE_2]</code>). They'll be swapped back to the original values from your active session.
+          </p>
+          <div class="field">
+            <label class="field-label" for="restoreInput">AI Response</label>
+            <textarea id="restoreInput" spellcheck="false" placeholder="Paste the AI's reply that uses [NAME_1], [PHONE_1], [EMAIL_1], etc..." aria-label="AI Response"></textarea>
+          </div>
+          <div class="actions">
+            <button id="restoreBtn" class="btn btn-primary" type="button">Restore Original Data</button>
+            <button id="restoreClearBtn" class="btn btn-ghost" type="button">Clear</button>
+          </div>
+          <section class="output-section" id="restoreOutputSection" aria-live="polite">
+            <div class="field">
+              <label class="field-label" for="restoreOutput">Restored Text</label>
+              <textarea id="restoreOutput" readonly spellcheck="false" placeholder="Your restored text will appear here" aria-label="Restored Text"></textarea>
+            </div>
+            <div class="stats" id="restoreStats">0 placeholders restored</div>
+            <div class="output-actions">
+              <button id="restoreCopyBtn" class="btn btn-secondary" type="button">📋 Copy Restored Text</button>
+              <button id="restoreDownloadBtn" class="btn btn-secondary" type="button">⬇ Download Restored File</button>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <section class="smart-section" id="smartSection" aria-label="Smart Learn">
+      <div class="smart-header">
+        <svg id="smartIcon" class="smart-icon pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24A2.5 2.5 0 0 1 9.5 2z"></path>
+          <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24A2.5 2.5 0 0 0 14.5 2z"></path>
+          <path d="M17 12l2-2 2 2"></path>
+        </svg>
+        <div class="smart-title">
+          <h2>Smart Learn</h2>
+          <p class="smart-tagline">Highlight any word in the textareas above and SafeSend remembers it forever.</p>
+        </div>
+        <span class="smart-count" id="smartCount">0 learned</span>
+      </div>
+      <div class="smart-hint" id="smartHint">
+        Found a sensitive word that wasn't caught? Highlight it in the original or sanitized text and teach SafeSend.
+      </div>
+    </section>
+
+    <details class="library-section" id="librarySection">
+      <summary>📚 My Smart Library <span class="muted-count" id="libraryCount"></span></summary>
+      <div class="library-content">
+        <div id="libraryList"></div>
+        <div class="library-actions">
+          <button id="exportLibBtn" class="btn btn-secondary" type="button">Export Library</button>
+          <button id="importLibBtn" class="btn btn-secondary" type="button">Import Library</button>
+          <button id="tryExampleBtn" class="btn btn-ghost" type="button">Try with Example</button>
+          <button id="clearLibBtn" class="btn btn-ghost" type="button">Clear All</button>
+        </div>
+        <input type="file" id="importLibInput" class="sr-only" accept=".json,application/json">
+      </div>
+    </details>
+
+    <details class="custom-section" id="customSection">
+      <summary>Advanced: Regex Patterns <span class="muted-count" id="customCount"></span></summary>
+      <div class="custom-content">
+        <p class="help-text" style="margin-bottom:12px">
+          For power users — define raw regex patterns for unusual formats Smart Learn can't capture. Stored in this browser only.
+        </p>
+        <div class="custom-list" id="customList"></div>
+        <div class="custom-add">
+          <input id="customRegex" type="text" autocomplete="off" spellcheck="false" placeholder="Regex (e.g. PROJ-\d{4})">
+          <input id="customLabel" type="text" autocomplete="off" spellcheck="false" maxlength="20" placeholder="Label (e.g. PROJECT)">
+          <button id="addCustomBtn" class="btn btn-secondary" type="button">Add</button>
+        </div>
+        <div class="custom-error" id="customError" aria-live="polite"></div>
+      </div>
+    </details>
+
+    </div><!-- /#appBody -->
+  </div><!-- /.page -->
+
+  <footer>
+    <div class="trust-strip-footer">
+      <span>✓ No accounts</span>
+      <span>✓ No telemetry</span>
+      <span>✓ Open source</span>
+    </div>
+    <p>Your content stays in this browser. Smart Library entries you train are stored locally on this device only — never uploaded.</p>
+    <p>Verify in DevTools → Network: only <code>./lib/*.js</code> requests should appear.</p>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <div id="learnPopup" class="learn-popup" role="dialog" aria-label="Teach SafeSend" hidden>
+    <div class="learn-popup-text">Selected: <b id="learnPopupValue"></b></div>
+    <div class="learn-popup-suggested">Suggested: <span id="learnPopupSuggested"></span></div>
+    <div id="learnPopupCats" class="learn-popup-cats"></div>
+    <div class="learn-popup-actions">
+      <button id="learnOnceBtn" class="link-btn" type="button">Just this once</button>
+      <button id="learnAlwaysBtn" class="btn btn-primary" type="button">Remember always</button>
+    </div>
+    <label class="learn-popup-context" id="learnPopupContext" hidden>
+      <input type="checkbox" id="learnContextCheck">
+      <span>Also remember: any word after "<b id="learnContextWord"></b>"</span>
+    </label>
+  </div>
+
+  <div id="mappingsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="mappingsTitle">
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal-content">
+      <h3 id="mappingsTitle">Active session mappings</h3>
+      <p class="modal-meta" id="mappingsMeta"></p>
+      <div class="mappings-list" id="mappingsList"></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close-modal>Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="reviewModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="reviewTitle">
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal-content review-modal-content">
+      <div class="review-head">
+        <h3 id="reviewTitle">Review <span id="reviewProgress">0 of 0</span></h3>
+        <button class="icon-btn" type="button" data-close-modal aria-label="Close">✕</button>
+      </div>
+      <div id="reviewBody" class="review-body"></div>
+      <div class="review-progressbar"><div id="reviewProgressFill" class="review-progressbar-fill"></div></div>
+      <div class="review-nav">
+        <button id="reviewPrevBtn" class="btn btn-ghost" type="button">← Previous</button>
+        <span class="review-shortcuts">Shortcuts: <kbd>1</kbd> confirm · <kbd>2</kbd> reject · <kbd>3</kbd> change type · <kbd>←</kbd>/<kbd>→</kbd> nav · <kbd>Esc</kbd> close</span>
+        <button id="reviewNextBtn" class="btn btn-primary" type="button">Next →</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="tutorialModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="tutorialTitle">
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal-content">
+      <h3 id="tutorialTitle">How Restore Mode works</h3>
+      <div class="modal-body">
+        <p>Your original data is stored only in this tab's memory. It never touches disk, never leaves your browser, and is wiped the moment you:</p>
+        <ul>
+          <li>close this tab</li>
+          <li>reload the page</li>
+          <li>clear the session</li>
+          <li>leave it idle for 30 minutes</li>
+        </ul>
+        <p>Each detection becomes a numbered placeholder (<code>[NAME_1]</code>, <code>[PHONE_1]</code>). Paste the AI's reply into the Restore tab and your originals snap back exactly where the AI used them.</p>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-primary" type="button" data-close-modal>Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./lib/mammoth.browser.min.js"></script>
+  <script src="./lib/pdf.min.js"></script>
+  <script src="./lib/xlsx.full.min.js"></script>
+  <script src="./lib/jszip.min.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      // -------- Theme --------
+      var THEME_KEY = 'safesend-theme';
+      var root = document.documentElement;
+
+      function applyTheme(theme) {
+        if (theme === 'dark') {
+          root.setAttribute('data-theme', 'dark');
+        } else {
+          root.removeAttribute('data-theme');
+        }
+      }
+
+      function initTheme() {
+        var saved = null;
+        try { saved = localStorage.getItem(THEME_KEY); } catch (e) {}
+        if (saved === 'dark' || saved === 'light') {
+          applyTheme(saved);
+        } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          applyTheme('dark');
+        } else {
+          applyTheme('light');
+        }
+      }
+      initTheme();
+
+      // -------- Sanitization patterns --------
+      // Order matters: most-specific formats first; loose patterns (CARD, INSEE,
+      // TAX_ID, ZIP) run after distinctive ones to avoid swallowing them.
+      // Card detection uses Luhn + BIN validation to suppress false positives on
+      // arbitrary 13–19 digit numbers (order IDs, tracking refs, etc.).
+
+      function luhnCheck(s) {
+        var sum = 0, alt = false;
+        for (var i = s.length - 1; i >= 0; i--) {
+          var d = +s.charAt(i);
+          if (alt) { d *= 2; if (d > 9) d -= 9; }
+          sum += d;
+          alt = !alt;
+        }
+        return s.length > 0 && sum % 10 === 0;
+      }
+
+      function validCardNumber(digits) {
+        if (digits.length < 13 || digits.length > 19) return false;
+        // Major card BIN prefixes: Visa, Mastercard (incl. 2-series), Amex,
+        // JCB, Discover, Diners, UnionPay.
+        if (!/^(?:4|5[1-5]|2[2-7]|3[47]|35|6011|65|36|3[89]|30[0-5]|62)/.test(digits)) return false;
+        return luhnCheck(digits);
+      }
+
+      // Lookbehind support landed in Safari 16.4 (March 2023). To keep older
+      // iOS Safari (pre-16.4 — iPhone 6s/SE-1/7) from throwing SyntaxError on
+      // script load, all negative-lookbehind assertions are stripped and
+      // emulated via `lookbehind` metadata plus an offset check inside the
+      // replace callback. Lookaheads remain in the regex literals — they are
+      // universally supported.
+      var PATTERNS = [
+        // Universal IBAN — any country code + 2 check digits + 11–30 alphanumeric
+        // (with optional spaces every 4 chars).
+        { regex: /\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,4})?)\b/gi, key: 'IBAN' },
+        // Brazil CNPJ — XX.XXX.XXX/XXXX-XX (run before CPF since longer)
+        { regex: /\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, key: 'CNPJ' },
+        // Brazil CPF — XXX.XXX.XXX-XX
+        { regex: /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, key: 'CPF' },
+        // US SSN — XXX-XX-XXXX, with first-group validation (not 000, 666, 9XX)
+        { regex: /\b(?!(?:000|666|9\d\d))\d{3}-\d{2}-\d{4}\b/g, key: 'SSN' },
+        // US EIN — XX-XXXXXXX
+        { regex: /\b\d{2}-\d{7}\b/g, key: 'EIN' },
+        // UK National Insurance Number — 2 letters + 6 digits + 1 letter, optional spaces
+        { regex: /\b[A-Z]{2}\s?\d{2}\s?\d{2}\s?\d{2}\s?[A-Z]\b/gi, key: 'NIN' },
+        // India PAN — 5 letters + 4 digits + 1 letter
+        { regex: /\b[A-Z]{5}\d{4}[A-Z]\b/gi, key: 'PAN' },
+        // EU VAT — explicit member-state country codes + 8–12 uppercase
+        // alphanumeric. Case-sensitive so the `i` flag doesn't turn ordinary
+        // English words like "BEneficiary" or "DElivery" into VAT matches.
+        { regex: /\b(?:AT|BE|BG|CY|CZ|DE|DK|EE|EL|ES|FI|FR|GB|HR|HU|IE|IT|LT|LU|LV|MT|NL|PL|PT|RO|SE|SI|SK)[A-Z0-9]{8,12}\b/g, key: 'VAT' },
+        // Credit card — loose digit-with-separator capture, validated via Luhn +
+        // BIN. Runs before AADHAAR so a 16-digit spaced card isn't truncated to
+        // its first 12 digits by the Aadhaar pattern.
+        { regex: /(?:\d[ -]*){12,18}\d(?!\d)/g, key: 'CARD', lookbehind: 'noDigit',
+          validate: validCardNumber, normalize: function (m) { return m.replace(/\D/g, ''); } },
+        // India Aadhaar — 12 digits as XXXX XXXX XXXX (spaces required, else
+        // unspaced 12-digit numbers cause too many false positives). The
+        // 'noPlus' lookbehind prevents the 12 digits inside a Saudi-style
+        // "+9665 1234 5678" from being mistagged as Aadhaar before the ME
+        // phone pattern downstream gets a chance to match.
+        { regex: /\b\d{4}\s\d{4}\s\d{4}\b/g, key: 'AADHAAR', lookbehind: 'noPlus' },
+        // France INSEE / social security — 15 digits starting with 1 or 2
+        { regex: /[12]\d{14}(?!\d)/g, key: 'INSEE', lookbehind: 'noDigit' },
+        // Saudi national ID / Iqama — 10 digits starting with 1 or 2
+        { regex: /[12]\d{9}(?!\d)/g, key: 'ID', lookbehind: 'noDigit' },
+        // Germany Tax ID — 11 digits standalone (loose; expect some false positives
+        // on long numeric IDs in non-German contexts)
+        { regex: /\d{11}(?!\d)/g, key: 'TAX_ID', lookbehind: 'noDigit' },
+        // -- Phones (regional). Each tagged 'PHONE'; counts aggregate. --
+        // International country codes — Russia +7 (10), Spain +34 (9),
+        // Italy +39 (9-10), Mexico +52 (10), Australia +61 (9), Indonesia +62
+        // (9-12), Japan +81 (9-10), South Korea +82 (9-10), China +86 (11),
+        // Turkey +90 (10). Consolidated alternation; MUST run before US/Canada
+        // (which has an optional `+1?` prefix and would otherwise eat the body
+        // of `+7 916 123 4567` as a US phone) AND before DATE (which would
+        // otherwise capture "81-90-1234" inside `+81-90-1234-5678` as a date).
+        { regex: /\+(?:7|34|39|52|61|62|81|82|86|90)[\s\-]?(?:\d[\s\-]?){8,11}\d(?!\d)/g, key: 'PHONE', lookbehind: 'noDigit' },
+        // UK mobile: 07XXX XXX XXX or +44 7XXX XXX XXX
+        { regex: /(?:\+?44\s?7|07)\d{3}\s?\d{3}\s?\d{3}(?!\d)/g, key: 'PHONE', lookbehind: 'noDigit' },
+        // US/Canada (NANP): area code must be [2-9]XX, prevents Saudi 0-prefix collision
+        { regex: /(?:\+?1[-.\s]?)?\(?[2-9]\d{2}\)?[-.\s]?\d{3}[-.\s]?\d{4}(?!\d)/g, key: 'PHONE', lookbehind: 'noDigit' },
+        // France: +33 [1-9] XX XX XX XX
+        { regex: /\+33[\s.\-]?[1-9](?:[\s.\-]?\d{2}){4}(?!\d)/g, key: 'PHONE', lookbehind: 'noDigit' },
+        // Germany: +49 + 8–14 digits with optional separators
+        { regex: /\+49[\s\-]?\d{2,4}[\s\-]?\d{4,12}(?!\d)/g, key: 'PHONE', lookbehind: 'noDigit' },
+        // India: +91 XXXXX XXXXX
+        { regex: /\+91[\s\-]?\d{5}[\s\-]?\d{5}(?!\d)/g, key: 'PHONE', lookbehind: 'noDigit' },
+        // Brazil: +55 XX XXXX(X)-XXXX
+        { regex: /\+55[\s\-]?\d{2}[\s\-]?\d{4,5}-?\d{4}(?!\d)/g, key: 'PHONE', lookbehind: 'noDigit' },
+        // Middle-East international format (Saudi, UAE, Egypt, Kuwait, Jordan,
+        // Bahrain, Qatar, Oman). The `+` or `00` prefix is REQUIRED — without
+        // it, "20" (Egypt) would match the leading digits of "2024-05-12" and
+        // tag the whole date as a phone. Digit-soup body (8-12 digits with
+        // optional spaces/dashes anywhere) handles "+9665 1234 5678" where the
+        // first group is a single digit followed by whitespace.
+        { regex: /(?:\+|00)(?:966|971|20|965|962|973|974|968)[\s\-]?(?:\d[\s\-]?){7,11}\d(?!\d)/g, key: 'PHONE', lookbehind: 'noDigit' },
+        // Saudi local 10-digit format (05XXXXXXXX)
+        { regex: /05\d{8}(?!\d)/g, key: 'PHONE', lookbehind: 'noDigit' },
+        // US ZIP — 5 digits or 5+4 with hyphen
+        { regex: /\b\d{5}(?:-\d{4})?\b/g, key: 'ZIP' },
+        // UK postcode — A9 9AA / A9A 9AA / AA9 9AA / AA9A 9AA / AA99 9AA / A99 9AA
+        { regex: /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/gi, key: 'POSTCODE' },
+        // Email
+        { regex: /\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/g, key: 'EMAIL' },
+        // Date — DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD
+        { regex: /\b(?:\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}|\d{4}-\d{1,2}-\d{1,2})\b/g, key: 'DATE' }
+      ];
+
+      // Manual lookbehind guard. Returns true if the character before `offset`
+      // in `text` violates the constraint and the match should be rejected.
+      // 'noDigit'  — fail if previous char is 0-9
+      // 'noPlus'   — fail if previous char is '+'
+      // 'noWord'   — fail if previous char is a Unicode letter, digit, or '_'
+      // 'noWordNoUnderscore' — fail if previous char is a Unicode letter or digit (no '_')
+      function lookbehindFails(constraint, text, offset) {
+        if (!constraint || offset <= 0) return false;
+        var ch = text.charAt(offset - 1);
+        if (constraint === 'noDigit') return ch >= '0' && ch <= '9';
+        if (constraint === 'noPlus')  return ch === '+';
+        if (constraint === 'noWord')  return /[\p{L}\p{N}_]/u.test(ch);
+        if (constraint === 'noWordNoUnderscore') return /[\p{L}\p{N}]/u.test(ch);
+        return false;
+      }
+
+      // -------- Multilingual name detection (label-based, no NLP) --------
+      // Strategy: find a recognized "name label" + separator (:, ：, -, –, —),
+      // capture the value up to a sentence terminator / line break / placeholder,
+      // then split that value on connectors (",", " and ", " y ", " و ", "、", …)
+      // so each fragment becomes its own [NAME].
+      // Honorifics that PRECEDE names are matched separately with whitespace as
+      // separator (Mr. Smith, السيد محمد). CJK suffix-style honorifics (田中様,
+      // 김씨) are matched with a name-then-suffix pattern.
+      var NAME_LABELS = {
+        ar: `الاسم|اسم|الإسم|إسم|الاسم الكامل|الاسم الثلاثي|الاسم الرباعي|اسم العائلة|اسم الأب|اسم الأم|اسم العميل|اسم الزبون|اسم الموظف|اسم المالك|اسم صاحب الحساب|اسم صاحب البطاقة|اسم حامل البطاقة|اسم المستفيد|اسم المتقدم|اسم الطالب|اسم المريض|اسم المستخدم|اسم المرسل|اسم المستلم|اسم الكفيل|اسم الشاهد|العميل|الزبون|الموظف|المدير|المالك|المستفيد|المتقدم|الطالب|المريض|الكفيل|الشاهد|البائع|المشتري|المرسل|المستلم|المدعي|المدعى عليه|صاحب الحساب|صاحب البطاقة|حامل البطاقة`.split('|'),
+        en: `Name|Full Name|First Name|Last Name|Given Name|Family Name|Surname|Middle Name|Maiden Name|Legal Name|Display Name|User Name|Username|Customer Name|Client Name|Employee Name|Owner Name|Account Name|Account Holder|Account Holder Name|Cardholder|Cardholder Name|Card Holder|Holder Name|Patient Name|Beneficiary Name|Recipient Name|Sender Name|Authored by|Signed by|Signed|Signature|Author|Editor|Customer|Client|Employee|Manager|Director|Chairman|Owner|Beneficiary|Applicant|Patient|Tenant|Landlord|Witness|Plaintiff|Defendant|Attorney|Lawyer|Judge|Buyer|Seller|Vendor|Recipient|Sender|Issuer|Holder|Payer|Payee|Guarantor|Cosigner|Spouse|Partner|Contact|Contact Name|Contact Person|Emergency Contact|Reference|Prepared by|Reviewed by|Approved by|Submitted by|Issued to|Attention|Attn|To|From`.split('|'),
+        es: `Nombre|Nombres|Nombre completo|Nombre y apellido|Nombre y apellidos|Apellido|Apellidos|Apellido paterno|Apellido materno|Nombre del cliente|Nombre del titular|Nombre del empleado|Nombre del propietario|Nombre del beneficiario|Nombre del solicitante|Nombre del paciente|Nombre del usuario|Nombre legal|Cliente|Titular|Empleado|Propietario|Beneficiario|Solicitante|Paciente|Usuario|Comprador|Vendedor|Inquilino|Arrendador|Demandante|Demandado|Testigo|Autor|Firmante|Apoderado|Tutor`.split('|'),
+        fr: `Nom|Noms|Prénom|Prénoms|Nom complet|Nom et prénom|Nom de famille|Nom d'usage|Nom de jeune fille|Nom du client|Nom du titulaire|Nom de l'employé|Nom du propriétaire|Nom du bénéficiaire|Nom du demandeur|Nom du patient|Nom de l'utilisateur|Nom légal|Client|Titulaire|Employé|Employée|Propriétaire|Bénéficiaire|Demandeur|Patient|Utilisateur|Acheteur|Vendeur|Locataire|Bailleur|Défendeur|Témoin|Auteur|Signataire|Mandataire|Tuteur|Destinataire|Expéditeur`.split('|'),
+        pt: `Nome|Nomes|Nome completo|Sobrenome|Apelido|Nome próprio|Nome do cliente|Nome do titular|Nome do funcionário|Nome do empregado|Nome do proprietário|Nome do beneficiário|Nome do solicitante|Nome do paciente|Nome do usuário|Nome do utilizador|Nome legal|Cliente|Titular|Funcionário|Empregado|Proprietário|Beneficiário|Solicitante|Paciente|Usuário|Utilizador|Comprador|Vendedor|Inquilino|Locatário|Locador|Senhorio|Autor|Réu|Testemunha|Signatário|Procurador|Tutor|Destinatário|Remetente`.split('|'),
+        de: `Name|Namen|Vor- und Nachname|Vollständiger Name|Vorname|Nachname|Familienname|Geburtsname|Mädchenname|Kundenname|Mitarbeitername|Angestelltenname|Inhabername|Empfängername|Antragsteller|Patientenname|Benutzername|Kontoinhaber|Karteninhaber|Kunde|Inhaber|Mitarbeiter|Angestellter|Eigentümer|Begünstigter|Patient|Benutzer|Käufer|Verkäufer|Mieter|Vermieter|Kläger|Beklagter|Zeuge|Verfasser|Unterzeichner|Bevollmächtigter|Vormund|Empfänger|Absender|Sachbearbeiter`.split('|'),
+        it: `Nome|Nomi|Cognome|Nome completo|Nome e cognome|Nome di battesimo|Nome del cliente|Nome del titolare|Nome del dipendente|Nome del proprietario|Nome del beneficiario|Nome del richiedente|Nome del paziente|Nome utente|Nome legale|Cliente|Titolare|Dipendente|Proprietario|Beneficiario|Richiedente|Paziente|Utente|Acquirente|Venditore|Inquilino|Locatore|Attore|Convenuto|Testimone|Autore|Firmatario|Procuratore|Tutore|Destinatario|Mittente`.split('|'),
+        ru: `Имя|Имена|ФИО|Ф.И.О|Фамилия|Отчество|Полное имя|Имя клиента|Имя сотрудника|Имя владельца|Имя получателя|Имя заявителя|Имя пациента|Имя пользователя|Юридическое имя|Клиент|Сотрудник|Работник|Владелец|Получатель|Заявитель|Пациент|Пользователь|Покупатель|Продавец|Арендатор|Арендодатель|Истец|Ответчик|Свидетель|Автор|Подписант|Доверенное лицо|Опекун|Адресат|Отправитель`.split('|'),
+        zh: `姓名|名字|全名|姓|名|全稱|全称|客户姓名|客戶姓名|员工姓名|員工姓名|持卡人姓名|账户名|帳戶名|账户持有人|帳戶持有人|账户持有人姓名|帳戶持有人姓名|申请人姓名|申請人姓名|患者姓名|用户名|用戶名|法定姓名|业主姓名|業主姓名|收款人姓名|受益人姓名|联系人|聯絡人|经办人|經辦人|客户|客戶|员工|員工|雇员|雇員|持卡人|持有人|业主|業主|申请人|申請人|患者|病人|用户|用戶|买家|買家|卖家|賣家|租户|租戶|房东|房東|原告|被告|证人|證人|作者|签名人|簽名人|代理人|监护人|監護人`.split('|'),
+        ja: `名前|氏名|姓名|お名前|名|姓|フルネーム|苗字|名字|お客様名|お客様氏名|顧客名|従業員名|社員名|名義人|名義|受取人名|申請者名|患者名|ユーザー名|法定氏名|振込先名義|連絡先|担当者|お客様|顧客|従業員|社員|所有者|名義人|申請者|患者|ユーザー|買い手|売り手|賃借人|賃貸人|原告|被告|証人|著者|署名者|代理人|後見人|宛先|差出人`.split('|'),
+        ko: `이름|성명|성함|풀네임|성|명|고객명|고객 이름|직원 이름|직원명|사원명|소유자|소유주|명의인|예금주|카드 소유자|수취인 이름|신청자 이름|환자 이름|사용자 이름|법적 이름|연락처|담당자|고객|직원|사원|신청자|환자|사용자|구매자|판매자|임차인|임대인|원고|피고|증인|저자|서명자|대리인|후견인|수신자|발신자`.split('|'),
+        hi: `नाम|पूरा नाम|उपनाम|प्रथम नाम|अंतिम नाम|ग्राहक का नाम|कर्मचारी का नाम|मालिक का नाम|लाभार्थी का नाम|आवेदक का नाम|रोगी का नाम|उपयोगकर्ता नाम|खाताधारक का नाम|कानूनी नाम|ग्राहक|कर्मचारी|मालिक|लाभार्थी|आवेदक|रोगी|उपयोगकर्ता|खरीदार|विक्रेता|किरायेदार|मकान मालिक|वादी|प्रतिवादी|गवाह|लेखक|हस्ताक्षरकर्ता|प्रतिनिधि|अभिभावक|प्राप्तकर्ता|प्रेषक`.split('|'),
+        ur: `نام|پورا نام|مکمل نام|پہلا نام|آخری نام|گاہک کا نام|ملازم کا نام|مالک کا نام|مستفید کا نام|درخواست گزار کا نام|مریض کا نام|صارف کا نام|کھاتہ دار کا نام|قانونی نام|گاہک|ملازم|مالک|مستفید|درخواست گزار|مریض|صارف|خریدار|فروخت کنندہ|کرایہ دار|مدعی|مدعا علیہ|گواہ|مصنف|نمائندہ|سرپرست|وصول کنندہ|بھیجنے والا`.split('|'),
+        fa: `نام|اسم|نام کامل|نام و نام خانوادگی|نام خانوادگی|فامیلی|نام مشتری|نام کارمند|نام مالک|نام ذی‌نفع|نام متقاضی|نام بیمار|نام کاربری|نام کاربر|نام صاحب حساب|مشتری|کارمند|مالک|ذی‌نفع|متقاضی|بیمار|کاربر|خریدار|فروشنده|مستأجر|موجر|خواهان|خوانده|شاهد|نویسنده|امضاکننده|نماینده|قیم|گیرنده|فرستنده`.split('|'),
+        tr: `İsim|Ad|Adı|Adınız|Soyad|Soyadı|Ad Soyad|Tam isim|Tam ad|Müşteri adı|Çalışan adı|Personel adı|Sahip adı|Lehdar adı|Başvuran adı|Hasta adı|Kullanıcı adı|Hesap sahibi|Kart sahibi|Müşteri|Çalışan|Personel|Sahip|Mal sahibi|Lehdar|Başvuran|Hasta|Kullanıcı|Alıcı|Satıcı|Kiracı|Kiraya veren|Davacı|Davalı|Tanık|Yazar|İmzalayan|Vekil|Vasi|Alıcı|Gönderen`.split('|'),
+        he: `שם|שמות|שם מלא|שם פרטי|שם משפחה|שם נעורים|שם הלקוח|שם העובד|שם הבעלים|שם המוטב|שם המבקש|שם החולה|שם המשתמש|שם בעל החשבון|שם בעל הכרטיס|שם חוקי|לקוח|עובד|בעלים|בעל|מוטב|מבקש|חולה|משתמש|קונה|מוכר|שוכר|משכיר|תובע|נתבע|עד|מחבר|חתום|מיופה כוח|אפוטרופוס|נמען|שולח`.split('|'),
+        nl: `Naam|Namen|Volledige naam|Voornaam|Achternaam|Familienaam|Roepnaam|Geboortenaam|Meisjesnaam|Naam klant|Klantnaam|Werknemernaam|Eigenaarsnaam|Begunstigde|Aanvrager|Patiëntnaam|Gebruikersnaam|Rekeninghouder|Wettelijke naam|Klant|Werknemer|Medewerker|Eigenaar|Begunstigde|Aanvrager|Patiënt|Gebruiker|Koper|Verkoper|Huurder|Verhuurder|Eiser|Gedaagde|Getuige|Auteur|Ondertekenaar|Gemachtigde|Voogd|Geadresseerde|Afzender`.split('|'),
+        pl: `Imię|Imiona|Nazwisko|Nazwiska|Imię i nazwisko|Pełne imię|Pełna nazwa|Nazwisko panieńskie|Imię klienta|Nazwisko klienta|Imię pracownika|Nazwisko pracownika|Imię właściciela|Nazwisko właściciela|Beneficjent|Wnioskodawca|Pacjent|Nazwa użytkownika|Posiadacz konta|Klient|Pracownik|Właściciel|Beneficjent|Wnioskodawca|Pacjent|Użytkownik|Kupujący|Sprzedający|Najemca|Wynajmujący|Powód|Pozwany|Świadek|Autor|Podpisujący|Pełnomocnik|Opiekun|Adresat|Nadawca`.split('|'),
+        el: `Όνομα|Ονόματα|Πλήρες όνομα|Επώνυμο|Επίθετο|Όνομα και επώνυμο|Πατρώνυμο|Όνομα πελάτη|Όνομα υπαλλήλου|Όνομα ιδιοκτήτη|Δικαιούχος|Αιτών|Ασθενής|Όνομα χρήστη|Κάτοχος λογαριασμού|Νόμιμο όνομα|Πελάτης|Υπάλληλος|Ιδιοκτήτης|Δικαιούχος|Αιτών|Ασθενής|Χρήστης|Αγοραστής|Πωλητής|Ενοικιαστής|Εκμισθωτής|Ενάγων|Εναγόμενος|Μάρτυρας|Συγγραφέας|Υπογράφων|Πληρεξούσιος|Κηδεμόνας|Παραλήπτης|Αποστολέας`.split('|'),
+        th: `ชื่อ|ชื่อเต็ม|ชื่อ-นามสกุล|นามสกุล|ชื่อจริง|ชื่อเล่น|ชื่อลูกค้า|ชื่อพนักงาน|ชื่อเจ้าของ|ชื่อผู้รับผลประโยชน์|ชื่อผู้สมัคร|ชื่อผู้ป่วย|ชื่อผู้ใช้|ชื่อเจ้าของบัญชี|ชื่อตามกฎหมาย|ลูกค้า|พนักงาน|เจ้าของ|ผู้รับผลประโยชน์|ผู้สมัคร|ผู้ป่วย|ผู้ใช้|ผู้ซื้อ|ผู้ขาย|ผู้เช่า|ผู้ให้เช่า|โจทก์|จำเลย|พยาน|ผู้เขียน|ผู้ลงนาม|ตัวแทน|ผู้ปกครอง|ผู้รับ|ผู้ส่ง`.split('|'),
+        vi: `Tên|Họ tên|Họ và tên|Họ|Tên đầy đủ|Tên gọi|Tên đệm|Tên khách hàng|Tên nhân viên|Tên chủ sở hữu|Tên người thụ hưởng|Tên người nộp đơn|Tên bệnh nhân|Tên người dùng|Chủ tài khoản|Tên hợp pháp|Khách hàng|Nhân viên|Chủ sở hữu|Người thụ hưởng|Người nộp đơn|Bệnh nhân|Người dùng|Người mua|Người bán|Người thuê|Chủ nhà|Nguyên đơn|Bị đơn|Nhân chứng|Tác giả|Người ký|Đại diện|Người giám hộ|Người nhận|Người gửi`.split('|'),
+        id: `Nama|Nama lengkap|Nama panggilan|Nama belakang|Nama depan|Nama keluarga|Nama pelanggan|Nama karyawan|Nama pemilik|Nama penerima|Nama pemohon|Nama pasien|Nama pengguna|Pemilik rekening|Nama hukum|Pelanggan|Karyawan|Pekerja|Pemilik|Penerima|Pemohon|Pasien|Pengguna|Pembeli|Penjual|Penyewa|Pemilik rumah|Penggugat|Tergugat|Saksi|Penulis|Penandatangan|Wakil|Wali|Penerima|Pengirim`.split('|')
+      };
+
+      // Honorifics that PRECEDE a name with whitespace as separator (no colon).
+      // E.g. "Mr. Smith", "Sr. García", "السيد محمد", "श्री राजेश".
+      // Kept short-and-distinctive to avoid masking ordinary words.
+      var HONORIFIC_PREFIXES = (
+        `Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Professor|Sir|Madam|Madame|Mister|Mlle|Mme|Monsieur|Mademoiselle|Reverend|Father|Sister|Brother|` +
+        `Sr|Sra|Srta|Don|Doña|Señor|Señora|Señorita|Lic|Licenciado|Licenciada|Ing|Ingeniero|Arq|Arquitecto|` +
+        `Sig|Signor|Signora|Signorina|Dott|` +
+        `Herr|Frau|Fräulein|Pfarrer|Pater|Schwester|` +
+        `Senhor|Senhora|Senhorita|` +
+        `Dhr|Mevr|Mejuffrouw|` +
+        `Bay|Bayan|Sayın|Doktor|Profesör|Avukat|` +
+        `السيد|السيدة|الآنسة|السادة|الأستاذ|الأستاذة|الدكتور|الدكتورة|الشيخ|الشيخة|الحاج|الحاجة|الأمير|الأميرة|الملك|الملكة|المهندس|المهندسة|الكابتن|اللواء|العقيد|الرائد|النقيب|القاضي|المحامي|المحامية|` +
+        `श्री|श्रीमती|सुश्री|डॉ|डॉक्टर|प्रोफेसर|पंडित|स्वामी|गुरु|संत|` +
+        `جناب|محترم|محترمہ|ڈاکٹر|پروفیسر|مولانا|مولوی|شیخ|پیر|حاجی|` +
+        `آقا|آقای|خانم|دکتر|پروفسور|مهندس|استاد|حاج|سید|` +
+        `מר|גברת|הרב|רב|רבי|דוקטור|פרופסור|` +
+        `г-н|г-жа|господин|госпожа|мистер|миссис|доктор|профессор|товарищ|` +
+        `Καθηγητής|Καθηγήτρια|Δικηγόρος|` +
+        `นาย|นาง|นางสาว|คุณ|ท่าน|พระ|` +
+        `Ông|Bà|Cô|Chị|Anh|Em|Cha|Sơ|Thầy|` +
+        `Bp|Bpk|Bapak|Ibu|Sdr|Sdri|Saudara|Saudari|Tn|Ny|Nn|Encik|Cik|Puan|Tuan`
+      ).split('|');
+
+      // CJK suffix-style honorifics that FOLLOW a name (e.g. 田中様, 김민호씨, 王先生).
+      var HONORIFIC_SUFFIXES = `様|さん|君|くん|ちゃん|殿|先生|先輩|後輩|女士|小姐|太太|夫人|老師|老师|教授|博士|씨|님|군|양`.split('|');
+
+      function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+      function buildAlternation(items) {
+        // Sort longest-first so the engine prefers more-specific labels.
+        var seen = {};
+        var clean = [];
+        for (var i = 0; i < items.length; i++) {
+          var s = items[i];
+          if (s && !seen[s]) { seen[s] = 1; clean.push(s); }
+        }
+        clean.sort(function (a, b) { return b.length - a.length; });
+        return clean.map(escRe).join('|');
+      }
+
+      var ALL_LABELS = [];
+      for (var lang in NAME_LABELS) ALL_LABELS = ALL_LABELS.concat(NAME_LABELS[lang]);
+
+      // Pattern 1 — LABEL  +  separator (:, ：, -, –, —)  +  value (until line end / sentence ender / placeholder)
+      // Lookbehind on '\p{L}\p{N}_' was stripped for older-Safari compatibility;
+      // see manual check inside maskNames() below.
+      var LABEL_RE = new RegExp(
+        '(' + buildAlternation(ALL_LABELS) + ')(\\s*[:：\\-–—]\\s*)([^\\n!?。۔؟？！\\[\\]]+)',
+        'giu'
+      );
+
+      // Pattern 2 — Honorific prefix  +  whitespace  +  1–4 capitalized name tokens
+      // Token start requires Lu (uppercase Latin/Cyrillic/Greek) or Lo (Arabic, CJK, Hebrew,
+      // Devanagari — scripts without case). Lowercase Latin like "the" won't match,
+      // which keeps "Dr the patient" from becoming "Dr [NAME]".
+      var HONORIFIC_PREFIX_RE = new RegExp(
+        '(' + buildAlternation(HONORIFIC_PREFIXES) + ')\\.?\\s+([\\p{Lu}\\p{Lo}][\\p{L}\\p{M}\'\\-]*(?:\\s+[\\p{Lu}\\p{Lo}][\\p{L}\\p{M}\'\\-]*){0,3})',
+        'gu'
+      );
+
+      // Pattern 3 — CJK name (2–8 chars)  +  honorific suffix
+      var HONORIFIC_SUFFIX_RE = new RegExp(
+        '([\\u4E00-\\u9FFF\\u3040-\\u309F\\u30A0-\\u30FF\\uAC00-\\uD7AF]{2,8})(' + buildAlternation(HONORIFIC_SUFFIXES) + ')',
+        'gu'
+      );
+
+      // Connectors used to split a captured value into multiple names.
+      // Punctuation: , ; / & ، ， ； 、
+      // Conjunctions surrounded by whitespace: and / or / et / y / und / e / i /
+      // dan / ile / ve / ja / och / và / и / و / और / اور / και / และ / 와 / 과 /
+      // 和 / 与 / 및 / と
+      var CONN_RE = /(\s*[,;\/&،，；、]\s*|\s+(?:and|or|et|y|und|e|i|dan|ile|ve|ja|och|và|и|و|और|اور|και|และ|와|과|和|与|및|と)\s+)/giu;
+
+      // Recognises both bare ([NAME]) and numbered ([NAME_1]) placeholders.
+      var PLACEHOLDER_RE = /^\[[A-Z][A-Z_]*(?:_\d+)?\]$/;
+
+      function transformValue(value) {
+        // Preserve any leading whitespace and trailing punctuation/whitespace
+        // from the captured value so the rebuilt string keeps original spacing.
+        var leading = value.match(/^\s+/);
+        var trailing = value.match(/[\s.,;]+$/);
+        var lead = leading ? leading[0] : '';
+        var tail = trailing ? trailing[0] : '';
+        var core = value.substring(lead.length, value.length - tail.length);
+        if (!core) return { text: value, count: 0 };
+
+        var parts = core.split(CONN_RE);
+        var count = 0;
+        var out = parts.map(function (p, i) {
+          if (i % 2 === 1) return p; // captured connector — keep verbatim
+          if (!p || !p.trim()) return p;
+          var trimmed = p.trim();
+          if (PLACEHOLDER_RE.test(trimmed)) return p; // already-masked token — leave it alone
+          count++;
+          return makePlaceholder('NAME', trimmed);
+        }).join('');
+
+        return { text: lead + out + tail, count: count };
+      }
+
+      function maskNames(text) {
+        var count = 0;
+        var result = text;
+
+        // Pass 1 — labelled values:  "Customer: John, Jane"  →  "Customer: [NAME], [NAME]"
+        // Manual lookbehind: skip the match when the label is preceded by a
+        // word character / digit / underscore (e.g. "xCustomer:" must not fire).
+        result = result.replace(LABEL_RE, function (match, label, sep, value) {
+          var args = arguments;
+          var offset = args[args.length - 2];
+          var fullText = args[args.length - 1];
+          if (lookbehindFails('noWord', fullText, offset)) return match;
+          var t = transformValue(value);
+          count += t.count;
+          return label + sep + t.text;
+        });
+
+        // Pass 2 — honorific prefix + name tokens:  "Mr. John Smith"  →  "Mr. [NAME]"
+        result = result.replace(HONORIFIC_PREFIX_RE, function (match, hon, name) {
+          var args = arguments;
+          var offset = args[args.length - 2];
+          var fullText = args[args.length - 1];
+          if (lookbehindFails('noWord', fullText, offset)) return match;
+          count++;
+          var idx = match.lastIndexOf(name);
+          return match.substring(0, idx) + makePlaceholder('NAME', name);
+        });
+
+        // Pass 3 — CJK name + suffix honorific:  "田中太郎様"  →  "[NAME]様"
+        result = result.replace(HONORIFIC_SUFFIX_RE, function (match, name, suf) {
+          count++;
+          return makePlaceholder('NAME', name) + suf;
+        });
+
+        return { text: result, count: count };
+      }
+
+      // ---------- Session + numbered placeholders ----------
+      // In Restore Mode every detection becomes a unique numbered placeholder
+      // ([NAME_1], [PHONE_2]) and the original value is held in `session.mappings`
+      // so the user can paste an AI reply back into the Restore tab and have it
+      // expanded inline. Session lives ONLY in this tab's memory — never disk,
+      // never localStorage, never sessionStorage.
+
+      function clearSession(silent) {
+        var hadData = session.active;
+        session.mappings = Object.create(null);
+        session.reverse  = Object.create(null);
+        session.counters = Object.create(null);
+        session.lastActivity = 0;
+        session.active = false;
+        refreshSessionUI();
+        if (hadData && !silent) showToast('Session cleared');
+      }
+
+      function touchSession() { session.lastActivity = Date.now(); }
+
+      function makePlaceholder(type, value) {
+        if (currentMode !== 'restore') return '[' + type + ']';
+        var key = type + '\x00' + value;
+        if (session.reverse[key]) { touchSession(); return session.reverse[key]; }
+        session.counters[type] = (session.counters[type] || 0) + 1;
+        var ph = '[' + type + '_' + session.counters[type] + ']';
+        session.mappings[ph] = value;
+        session.reverse[key] = ph;
+        session.active = true;
+        touchSession();
+        return ph;
+      }
+
+      // Restore an AI reply by replacing every '[TYPE_N]' with its mapping.
+      // Unknown placeholders (likely AI hallucinations) are left in place.
+      function restoreText(text) {
+        var matched = 0;
+        var unmatched = [];
+        var result = text.replace(/\[[A-Z][A-Z0-9_]*_\d+\]/g, function (m) {
+          if (Object.prototype.hasOwnProperty.call(session.mappings, m)) {
+            matched++;
+            touchSession();
+            return session.mappings[m];
+          }
+          if (unmatched.indexOf(m) === -1) unmatched.push(m);
+          return m;
+        });
+        return { text: result, matched: matched, unmatched: unmatched };
+      }
+
+      // ---------- Custom patterns (user-defined regex rules) ----------
+      function loadCustomPatterns() {
+        try {
+          var raw = localStorage.getItem(CUSTOM_KEY);
+          if (raw) customPatterns = JSON.parse(raw) || [];
+        } catch (e) { customPatterns = []; }
+      }
+      function saveCustomPatterns() {
+        try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(customPatterns)); } catch (e) {}
+      }
+      function applyCustomPatterns(text, counts) {
+        for (var i = 0; i < customPatterns.length; i++) {
+          var cp = customPatterns[i];
+          if (!cp.enabled) continue;
+          var re;
+          try { re = new RegExp(cp.regex, 'gu'); } catch (e) { continue; }
+          if (counts[cp.label] === undefined) counts[cp.label] = 0;
+          (function (label) {
+            text = text.replace(re, function (match) {
+              counts[label]++;
+              return makePlaceholder(label, match);
+            });
+          })(cp.label);
+        }
+        return text;
+      }
+
+      // ---------- Smart Memory (entity clusters with aliases) ----------
+      // Storage: safesend-smart-memory. Each entity holds a canonical form plus
+      // any aliases the user has added. Sanitization replaces canonical AND every
+      // alias with the same numbered placeholder, so "خالد" and "خالد الشهري"
+      // both resolve to [PERSON_1] when in Restore Mode.
+      // Schema migration from the old item-based safesend-smart-library happens
+      // transparently on first load so existing users don't lose anything.
+      function defaultMemory() {
+        return {
+          entities: [],
+          customCategories: [],
+          settings: { autoApply: true, suggestThreshold: 40, autoMaskThreshold: 70 },
+          rejectedSignals: [] // future negative-signal store
+        };
+      }
+      function migrateOldLibrary(old) {
+        var fresh = defaultMemory();
+        var items = (old && old.items) || [];
+        items.forEach(function (it) {
+          if (!it || !it.text) return;
+          var key = (it.category || 'CUSTOM').toUpperCase();
+          fresh.entities.push({
+            id: it.id || ('e-' + Math.random().toString(36).slice(2, 8)),
+            canonical: it.text,
+            aliases: [],
+            type: key,
+            placeholder: '[' + key + ']',
+            confidence: 100,
+            sources: 1,
+            enabled: it.enabled !== false,
+            createdAt: it.createdAt ? new Date(it.createdAt).toISOString() : new Date().toISOString(),
+            lastSeen: it.createdAt ? new Date(it.createdAt).toISOString() : new Date().toISOString()
+          });
+        });
+        fresh.customCategories = (old && old.customCategories) || [];
+        return fresh;
+      }
+      function loadSmartLibrary() {
+        var raw = null;
+        try { raw = localStorage.getItem(SMART_MEMORY_KEY); } catch (e) {}
+        if (raw) {
+          try {
+            var parsed = JSON.parse(raw);
+            smartLibrary.entities = Array.isArray(parsed.entities) ? parsed.entities : [];
+            smartLibrary.customCategories = Array.isArray(parsed.customCategories) ? parsed.customCategories : [];
+            smartLibrary.settings = parsed.settings || defaultMemory().settings;
+            smartLibrary.rejectedSignals = Array.isArray(parsed.rejectedSignals) ? parsed.rejectedSignals : [];
+          } catch (e) { smartLibrary = defaultMemory(); }
+        } else {
+          // Migrate from legacy key if present.
+          var legacy = null;
+          try { legacy = localStorage.getItem(SMART_KEY); } catch (e) {}
+          if (legacy) {
+            try { smartLibrary = migrateOldLibrary(JSON.parse(legacy)); saveSmartLibrary(); }
+            catch (e) { smartLibrary = defaultMemory(); }
+          } else { smartLibrary = defaultMemory(); }
+        }
+        buildSmartRegex();
+      }
+      function saveSmartLibrary() {
+        try { localStorage.setItem(SMART_MEMORY_KEY, JSON.stringify(smartLibrary)); } catch (e) {}
+      }
+      function entityForms(ent) {
+        // canonical + every alias as the "what to mask" set for this entity
+        var out = [ent.canonical];
+        if (ent.aliases) for (var i = 0; i < ent.aliases.length; i++) {
+          if (ent.aliases[i] && out.indexOf(ent.aliases[i]) < 0) out.push(ent.aliases[i]);
+        }
+        return out;
+      }
+      function buildSmartRegex() {
+        var pairs = [];
+        smartLibrary.entities.forEach(function (e) {
+          if (!e.enabled) return;
+          entityForms(e).forEach(function (form) { if (form) pairs.push({ form: form, ent: e }); });
+        });
+        if (!pairs.length) { smartRegex = null; smartFormToEntity = {}; return; }
+        // Longest-first so multi-word forms win over their substrings.
+        pairs.sort(function (a, b) { return b.form.length - a.form.length; });
+        smartFormToEntity = {};
+        pairs.forEach(function (p) { smartFormToEntity[p.form.toLowerCase()] = p.ent; });
+        var alt = pairs.map(function (p) { return escRe(p.form); }).join('|');
+        // Lookbehind on '\p{L}\p{N}' was stripped for older-Safari compatibility;
+        // see manual check inside applySmartLearn below.
+        smartRegex = new RegExp('(?:' + alt + ')(?![\\p{L}\\p{N}])', 'giu');
+      }
+      function applySmartLearn(text, counts, meta) {
+        if (!smartRegex) return text;
+        return text.replace(smartRegex, function (match) {
+          var args = arguments;
+          var offset = args[args.length - 2];
+          var fullText = args[args.length - 1];
+          // Manual lookbehind: previous char must not be a Unicode letter/digit
+          // (so a learned "John" does NOT mask the "John" in "Johnson" — and
+          // also doesn't mask when preceded by another letter like "xJohn").
+          if (lookbehindFails('noWordNoUnderscore', fullText, offset)) return match;
+          var ent = smartFormToEntity[match.toLowerCase()];
+          if (!ent) return match;
+          ent.sources = (ent.sources || 0) + 1;
+          ent.lastSeen = new Date().toISOString();
+          counts[ent.type] = (counts[ent.type] || 0) + 1;
+          // Use the entity's canonical form (not the matched substring) so all
+          // aliases of the same entity collapse to the SAME numbered placeholder
+          // in Restore Mode. Restore replays the canonical text — the user
+          // explicitly opted into that by merging them.
+          var ph = makePlaceholder(ent.type, ent.canonical);
+          if (meta) meta.push({ placeholder: ph, value: match, type: ent.type, score: 100, source: 'learned',
+                                reasons: [{ pts: 100, why: 'Learned entity (sources: ' + ent.sources + ')' }] });
+          return ph;
+        });
+      }
+      function applyContextRules(text, counts, meta) {
+        // Lightweight context-label rules carried over from the previous build.
+        // Stored on the entity itself (entity.contextLabels: ["Manager:"]).
+        smartLibrary.entities.forEach(function (ent) {
+          if (!ent.enabled || !ent.contextLabels || !ent.contextLabels.length) return;
+          ent.contextLabels.forEach(function (label) {
+            var re;
+            try {
+              re = new RegExp(escRe(label) + '\\s*([\\p{L}][\\p{L}\\p{M}\\s\\-\']*?)(?=$|\\n|[\\.,;:!?\\[\\]])', 'gu');
+            } catch (e) { return; }
+            text = text.replace(re, function (match, captured) {
+              var trimmed = captured.trim();
+              if (!trimmed) return match;
+              counts[ent.type] = (counts[ent.type] || 0) + 1;
+              var idx = match.lastIndexOf(captured);
+              var ph = makePlaceholder(ent.type, trimmed);
+              if (meta) meta.push({ placeholder: ph, value: trimmed, type: ent.type, score: 90, source: 'context',
+                                    reasons: [{ pts: 90, why: 'Matched context label "' + label + '"' }] });
+              return match.substring(0, idx) + ph;
+            });
+          });
+        });
+        return text;
+      }
+
+      // ---------- Arabic Name Scoring Engine ----------
+      // Multi-signal scorer that finds 2-5 token Arabic candidates and decides
+      // whether they're person names. Decision thresholds: >=70 auto-mask,
+      // >=40 mark as suggested, <40 ignore.
+      var ARABIC_TOKEN_RE = /[؀-ۿ]+(?:\s+[؀-ۿ]+){1,4}/g;
+      var STRONG_LABELS = /(?:الاسم|اسم|الإسم|إسم|العميل|الموظف|المستفيد|مقدم الطلب|اسم العميل|اسم الموظف)\s*[:：]\s*$/;
+      var MEDIUM_LABELS = /(?:المسؤول|المرجع|الشخص|المتقدم|الكفيل|الشاهد|المالك)\s*[:：]\s*$/;
+      var HONORIFICS_AR = /(?:^|\s)(?:السيد|السيدة|الدكتور|الدكتورة|الأستاذ|الأستاذة|المهندس|المهندسة|الشيخ|الحاج|الكابتن)\s*$/;
+      var COMPANY_SUFFIXES_AR = /(?:للمقاولات|للتجارة|للاستثمار|للخدمات|للصناعة|للمقاولات والصيانة|شركة|مؤسسة|مجموعة)/;
+      var STARTER_NAMES = ['محمد','أحمد','علي','حسن','حسين','عمر','خالد','فهد','سلمان','إبراهيم','يوسف','عبدالله','عبدالعزيز','عبدالرحمن','عبدالملك','عبدالكريم','فاطمة','سارة','نورا','هدى','مريم','ريم','لمى','دانة','عائشة','زينب','هند','منى','أمل'];
+      var STOP_WORDS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر','السبت','الأحد','الإثنين','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','المدير','الرئيس','المشروع','المؤتمر','الاجتماع','التقرير'];
+
+      function scoreArabicCandidate(candText, indexInText, fullText) {
+        var reasons = [];
+        var score = 0;
+        var before = fullText.substring(Math.max(0, indexInText - 60), indexInText);
+        var after  = fullText.substring(indexInText + candText.length, Math.min(fullText.length, indexInText + candText.length + 30));
+
+        // Context bonus
+        if (STRONG_LABELS.test(before)) { score += 40; reasons.push({ pts: 40, why: 'After strong name label' }); }
+        else if (MEDIUM_LABELS.test(before)) { score += 25; reasons.push({ pts: 25, why: 'After medium label' }); }
+        else if (HONORIFICS_AR.test(before)) { score += 15; reasons.push({ pts: 15, why: 'After honorific' }); }
+
+        // Shape bonus
+        if (/(?:^|\s)عبد(?:ال)?[؀-ۿ]+/.test(candText)) { score += 30; reasons.push({ pts: 30, why: 'Contains "عبد" prefix' }); }
+        if (/\sبن\s|\sابن\s/.test(' ' + candText + ' ')) { score += 20; reasons.push({ pts: 20, why: 'Contains "بن"' }); }
+        if (/(?:^|\s)(?:آل|أبو|أبي|أم)\s/.test(candText)) { score += 20; reasons.push({ pts: 20, why: 'Tribal/family marker' }); }
+
+        var tokens = candText.split(/\s+/);
+        if (tokens.length >= 3 && tokens.length <= 4) { score += 15; reasons.push({ pts: 15, why: tokens.length + '-token Arabic name shape' }); }
+
+        var matchedStarters = 0;
+        for (var i = 0; i < tokens.length; i++) {
+          for (var j = 0; j < STARTER_NAMES.length; j++) {
+            if (tokens[i] === STARTER_NAMES[j] || tokens[i].indexOf(STARTER_NAMES[j]) === 0) { matchedStarters++; break; }
+          }
+        }
+        if (matchedStarters > 0) { score += matchedStarters * 5; reasons.push({ pts: matchedStarters * 5, why: matchedStarters + ' common-name token(s)' }); }
+
+        // Learned bonus (entity match — also handled by applySmartLearn but score-aware)
+        for (var k = 0; k < smartLibrary.entities.length; k++) {
+          var ent = smartLibrary.entities[k];
+          if (!ent.enabled) continue;
+          var forms = entityForms(ent);
+          for (var f = 0; f < forms.length; f++) {
+            if (candText === forms[f]) { score += 50; reasons.push({ pts: 50, why: 'Exact match in library' }); break; }
+            if (candText.indexOf(forms[f]) >= 0 || forms[f].indexOf(candText) >= 0) { score += 30; reasons.push({ pts: 30, why: 'Partial match in library' }); break; }
+          }
+        }
+
+        // Penalties
+        for (var s = 0; s < STOP_WORDS.length; s++) {
+          if (tokens.indexOf(STOP_WORDS[s]) >= 0) { score -= 30; reasons.push({ pts: -30, why: 'Contains stop word "' + STOP_WORDS[s] + '"' }); break; }
+        }
+        if (COMPANY_SUFFIXES_AR.test(candText)) { score -= 20; reasons.push({ pts: -20, why: 'Looks like a company suffix' }); }
+
+        return { score: Math.max(0, Math.min(100, score)), reasons: reasons };
+      }
+
+      function applyArabicScoring(text, counts, meta) {
+        var auto = (smartLibrary.settings && smartLibrary.settings.autoMaskThreshold) || 70;
+        var suggest = (smartLibrary.settings && smartLibrary.settings.suggestThreshold) || 40;
+        // Build a list of replacements first, then apply in reverse order so
+        // indexes remain valid.
+        var hits = [];
+        var m;
+        ARABIC_TOKEN_RE.lastIndex = 0;
+        while ((m = ARABIC_TOKEN_RE.exec(text)) !== null) {
+          var idx = m.index;
+          var cand = m[0];
+          // Skip if any existing placeholder bracket sits inside the candidate.
+          if (/\[/.test(cand)) continue;
+          var s = scoreArabicCandidate(cand, idx, text);
+          if (s.score >= auto) hits.push({ idx: idx, len: cand.length, value: cand, score: s.score, reasons: s.reasons, action: 'mask' });
+          else if (s.score >= suggest) hits.push({ idx: idx, len: cand.length, value: cand, score: s.score, reasons: s.reasons, action: 'suggest' });
+        }
+        // Apply mask actions in reverse to preserve indexes.
+        hits.sort(function (a, b) { return b.idx - a.idx; });
+        hits.forEach(function (h) {
+          if (h.action !== 'mask') return;
+          counts.NAME = (counts.NAME || 0) + 1;
+          var ph = makePlaceholder('NAME', h.value);
+          text = text.substring(0, h.idx) + ph + text.substring(h.idx + h.len);
+          if (meta) meta.push({ placeholder: ph, value: h.value, type: 'NAME', score: h.score, source: 'arabic-score', reasons: h.reasons });
+        });
+        // Suggested entries are returned via meta only (not auto-masked).
+        hits.forEach(function (h) {
+          if (h.action !== 'suggest') return;
+          if (meta) meta.push({ placeholder: null, value: h.value, type: 'NAME?', score: h.score, source: 'arabic-suggest', reasons: h.reasons });
+        });
+        return text;
+      }
+      function suggestCategory(text) {
+        var t = text.trim();
+        // Company indicators (Latin + Arabic)
+        if (/(?:\b(?:Inc|LLC|Ltd|Corp|Co\.|GmbH|AG|S\.A|S\.p\.A|B\.V|Pty|Plc)\b|للمقاولات|للتجارة|للاستثمار|للخدمات|شركة|مؤسسة|مجموعة)/i.test(t)) return 'COMPANY';
+        // Number / ID: contains digits + (optional letters/dashes)
+        if (/\d/.test(t) && /^[\p{L}\d\-_/.]+$/u.test(t) && !/\s/.test(t)) return 'NUMBER';
+        // Person: 2-4 words, all letters / hyphens / apostrophes
+        if (/^[\p{L}'\-]+(?:\s+[\p{L}'\-]+){1,3}$/u.test(t)) return 'PERSON';
+        return 'CUSTOM';
+      }
+      function detectContextLabel(text, selStart) {
+        // Look at up to 60 chars before the selection. If they end in "Word:" or "Word：",
+        // suggest a context rule.
+        var before = text.substring(Math.max(0, selStart - 60), selStart);
+        var m = before.match(/([\p{L}][\p{L}\s]*?)\s*[:：]\s*$/u);
+        if (m) return m[1].trim() + ':';
+        return null;
+      }
+      function getCategoryInfo(key) {
+        var b = null;
+        for (var i = 0; i < BUILTIN_CATS.length; i++) if (BUILTIN_CATS[i].key === key) { b = BUILTIN_CATS[i]; break; }
+        if (b) return b;
+        // Custom category fallback
+        return { key: key, label: key.charAt(0) + key.slice(1).toLowerCase().replace(/_/g, ' '), emoji: '🏷️' };
+      }
+
+      function clean(text) {
+        var counts = {};
+        var meta = [];   // populated as we mask things, exposed to UI for confidence panel
+        var result = text;
+        // 1) Smart Memory (entities + aliases) — explicit user knowledge beats everything.
+        result = applySmartLearn(result, counts, meta);
+        result = applyContextRules(result, counts, meta);
+        // 2) Built-in regex patterns — high confidence (validated, deterministic).
+        PATTERNS.forEach(function (p) {
+          if (counts[p.key] === undefined) counts[p.key] = 0;
+          result = result.replace(p.regex, function (match) {
+            var args = arguments;
+            var offset = args[args.length - 2];
+            var fullText = args[args.length - 1];
+            // Emulated lookbehind (see PATTERNS table for which patterns use one).
+            if (lookbehindFails(p.lookbehind, fullText, offset)) return match;
+            if (p.validate) {
+              var input = p.normalize ? p.normalize(match) : match;
+              if (!p.validate(input)) return match;
+            }
+            counts[p.key]++;
+            var ph = makePlaceholder(p.key, match);
+            meta.push({ placeholder: ph, value: match, type: p.key, score: 95, source: 'built-in',
+                        reasons: [{ pts: 95, why: 'Built-in ' + p.key + ' pattern' + (p.validate ? ' (validated)' : '') }] });
+            return ph;
+          });
+        });
+        // 3) User-defined regex patterns (advanced) — high confidence too.
+        result = applyCustomPatterns(result, counts);
+        // 4) Arabic name scoring engine — score-based, only auto-masks above threshold.
+        result = applyArabicScoring(result, counts, meta);
+        // 5) Label-based name detection (multilingual fallback).
+        var named = maskNames(result);
+        result = named.text;
+        counts.NAME = (counts.NAME || 0) + named.count;
+        var total = 0;
+        for (var k in counts) total += counts[k];
+        lastConfidenceMeta = meta;
+        return { cleanedText: result, count: total, counts: counts, meta: meta };
+      }
+
+      // -------- Element refs --------
+      var input         = document.getElementById('input');
+      var output        = document.getElementById('output');
+      var cleanBtn      = document.getElementById('cleanBtn');
+      var clearBtn      = document.getElementById('clearBtn');
+      var copyBtn       = document.getElementById('copyBtn');
+      var copyPromptBtn = document.getElementById('copyPromptBtn');
+      var downloadBtn   = document.getElementById('downloadBtn');
+      var stats         = document.getElementById('stats');
+      var outputSection = document.getElementById('outputSection');
+      var dropzone      = document.getElementById('dropzone');
+      var dropzoneText  = document.getElementById('dropzoneText');
+      var fileInput     = document.getElementById('fileInput');
+      var fileInfo      = document.getElementById('fileInfo');
+      var themeToggle   = document.getElementById('themeToggle');
+      var toast         = document.getElementById('toast');
+      // Mode + session
+      var modeAnonBtn    = document.getElementById('modeAnon');
+      var modeRestoreBtn = document.getElementById('modeRestore');
+      var sessionBar     = document.getElementById('sessionBar');
+      var sessionInfo    = document.getElementById('sessionInfo');
+      var sessionActions = document.getElementById('sessionActions');
+      var viewMappingsBtn= document.getElementById('viewMappingsBtn');
+      var clearSessionBtn= document.getElementById('clearSessionBtn');
+      // Tabs + Restore pane
+      var tabSanitizeBtn = document.getElementById('tabSanitize');
+      var tabRestoreBtn  = document.getElementById('tabRestore');
+      var paneSanitize   = document.getElementById('paneSanitize');
+      var paneRestore    = document.getElementById('paneRestore');
+      var restoreInput   = document.getElementById('restoreInput');
+      var restoreOutput  = document.getElementById('restoreOutput');
+      var restoreBtn     = document.getElementById('restoreBtn');
+      var restoreClearBtn= document.getElementById('restoreClearBtn');
+      var restoreCopyBtn = document.getElementById('restoreCopyBtn');
+      var restoreDownloadBtn = document.getElementById('restoreDownloadBtn');
+      var restoreOutputSection = document.getElementById('restoreOutputSection');
+      var restoreStats   = document.getElementById('restoreStats');
+      // Bulk
+      var bulkToggleEl   = document.getElementById('bulkToggle');
+      var bulkPanel      = document.getElementById('bulkPanel');
+      var bulkList       = document.getElementById('bulkList');
+      var bulkSanitizeBtn= document.getElementById('bulkSanitizeBtn');
+      var bulkDownloadBtn= document.getElementById('bulkDownloadBtn');
+      var bulkClearBtn   = document.getElementById('bulkClearBtn');
+      var bulkProgress      = document.getElementById('bulkProgress');
+      var bulkProgressLabel = document.getElementById('bulkProgressLabel');
+      var bulkProgressFill  = document.getElementById('bulkProgressFill');
+      // Custom patterns
+      var customList     = document.getElementById('customList');
+      var customCount    = document.getElementById('customCount');
+      var customRegex    = document.getElementById('customRegex');
+      var customLabel    = document.getElementById('customLabel');
+      var addCustomBtn   = document.getElementById('addCustomBtn');
+      var customError    = document.getElementById('customError');
+      // Modals
+      var mappingsList   = document.getElementById('mappingsList');
+      var mappingsMeta   = document.getElementById('mappingsMeta');
+      // Smart Learn
+      var smartIcon      = document.getElementById('smartIcon');
+      var smartCount     = document.getElementById('smartCount');
+      var librarySection = document.getElementById('librarySection');
+      var libraryList    = document.getElementById('libraryList');
+      var libraryCount   = document.getElementById('libraryCount');
+      var exportLibBtn   = document.getElementById('exportLibBtn');
+      var importLibBtn   = document.getElementById('importLibBtn');
+      var importLibInput = document.getElementById('importLibInput');
+      var tryExampleBtn  = document.getElementById('tryExampleBtn');
+      var clearLibBtn    = document.getElementById('clearLibBtn');
+      var learnPopup     = document.getElementById('learnPopup');
+      var learnPopupValue = document.getElementById('learnPopupValue');
+      var learnPopupSuggested = document.getElementById('learnPopupSuggested');
+      var learnPopupCats = document.getElementById('learnPopupCats');
+      var learnOnceBtn   = document.getElementById('learnOnceBtn');
+      var learnAlwaysBtn = document.getElementById('learnAlwaysBtn');
+      var learnPopupContext = document.getElementById('learnPopupContext');
+      var learnContextCheck = document.getElementById('learnContextCheck');
+      var learnContextWord  = document.getElementById('learnContextWord');
+      // Confidence + review
+      var confidenceBar  = document.getElementById('confidenceBar');
+      var confHighEl     = document.getElementById('confHigh');
+      var confMedEl      = document.getElementById('confMed');
+      var confLowEl      = document.getElementById('confLow');
+      var reviewBtn      = document.getElementById('reviewBtn');
+      var detectionPanel = document.getElementById('detectionPanel');
+      var detectionList  = document.getElementById('detectionList');
+      var detectionCount = document.getElementById('detectionCount');
+      var reviewProgress = document.getElementById('reviewProgress');
+      var reviewProgressFill = document.getElementById('reviewProgressFill');
+      var reviewBody     = document.getElementById('reviewBody');
+      var reviewPrevBtn  = document.getElementById('reviewPrevBtn');
+      var reviewNextBtn  = document.getElementById('reviewNextBtn');
+
+      var COPY_LABEL    = '📋 Copy Sanitized Text';
+      var COPIED_LABEL  = '✓ Copied';
+      var DROP_DEFAULT  = 'Drop a file here or click to upload — supports .txt, .docx, .pdf, .xlsx';
+      var MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB hard cap before parsing
+      var BULK_MAX_FILES = 50;
+      var BULK_MAX_TOTAL = 100 * 1024 * 1024;
+      var SESSION_TIMEOUT = 30 * 60 * 1000;
+      var APP_MODE_KEY  = 'safesend-mode';
+      var TUTORIAL_KEY  = 'safesend-restore-tutorial-seen';
+      var CUSTOM_KEY    = 'safesend-custom-patterns';
+      var SMART_KEY     = 'safesend-smart-library';   // legacy key, read-only for migration
+      var SMART_MEMORY_KEY = 'safesend-smart-memory';   // wave-3 active key
+      var SMART_TIP_KEY = 'safesend-tip-smartlearn-seen';
+      var BUILTIN_CATS = [
+        { key: 'COMPANY',  label: 'Company',  emoji: '🏢' },
+        { key: 'PERSON',   label: 'Person',   emoji: '👤' },
+        { key: 'PROJECT',  label: 'Project',  emoji: '📋' },
+        { key: 'NUMBER',   label: 'Number',   emoji: '🔢' },
+        { key: 'LOCATION', label: 'Location', emoji: '📍' }
+      ];
+
+      var currentFileName = null; // base name (no extension) of last uploaded file
+      var dragDepth = 0;
+      var bulkMode = false;
+      var bulkProcessing = false;
+      var bulkProgressTotal = 0;
+      var bulkProgressDone = 0;
+      var bulkFiles = [];
+      var customPatterns = [];
+      var smartLibrary = { entities: [], customCategories: [], settings: { autoApply: true, suggestThreshold: 40, autoMaskThreshold: 70 }, rejectedSignals: [] };
+      var smartRegex = null;
+      var smartFormToEntity = {};   // lowercase form -> entity
+      var lastConfidenceMeta = [];  // populated by every clean() — drives the confidence panel
+      var undoStack = [];           // each entry: { kind, snapshot, label }
+      var pendingSelection = null;  // { text, source, contextWord }
+      var currentTab = 'sanitize';
+      var currentMode = 'anonymous';
+      var session = {
+        mappings: Object.create(null),  // '[NAME_1]'  -> 'Ahmed'
+        reverse:  Object.create(null),  // 'NAME\x00Ahmed' -> '[NAME_1]'
+        counters: Object.create(null),  // 'NAME' -> 3
+        lastActivity: 0,
+        active: false                    // becomes true on first restore-mode mask
+      };
+      var sessionTimerInterval = null;
+      var sessionPaused = false;
+
+      // -------- PDF.js worker (local) --------
+      if (window.pdfjsLib && pdfjsLib.GlobalWorkerOptions) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = './lib/pdf.worker.min.js';
+      }
+
+      // -------- Theme toggle --------
+      themeToggle.addEventListener('click', function () {
+        var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        applyTheme(next);
+        try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+      });
+
+      // -------- Toast --------
+      var toastTimer = null;
+      function showToast(message, isError) {
+        toast.textContent = message;
+        toast.classList.toggle('error', !!isError);
+        toast.classList.add('visible');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          toast.classList.remove('visible');
+        }, 2800);
+      }
+
+      // -------- Sanitize --------
+      function runClean() {
+        var result = clean(input.value);
+        output.value = result.cleanedText;
+        var parts = [];
+        for (var k in result.counts) {
+          if (result.counts[k] > 0) parts.push(result.counts[k] + ' ' + k);
+        }
+        var breakdown = parts.length ? ' (' + parts.join(', ') + ')' : '';
+        stats.textContent = result.count + ' sensitive items hidden' + breakdown;
+        stats.classList.toggle('has-items', result.count > 0);
+        outputSection.classList.remove('visible');
+        void outputSection.offsetWidth;
+        outputSection.classList.add('visible');
+        // P2.7 — only useful in Restore Mode (numbered placeholders) when
+        // there's actually something masked.
+        if (copyPromptBtn) copyPromptBtn.hidden = !(currentMode === 'restore' && result.count > 0);
+        maybeShowSmartLearnTip();   // FIX 2
+      }
+
+      function maybeShowSmartLearnTip() {
+        var tip = document.getElementById('smartLearnTip');
+        if (!tip) return;
+        var seen = false;
+        try { seen = localStorage.getItem(SMART_TIP_KEY) === '1'; } catch (e) {}
+        var libEmpty = !smartLibrary.entities || smartLibrary.entities.length === 0;
+        tip.hidden = !(!seen && libEmpty);
+      }
+      var smartLearnTipClose = document.getElementById('smartLearnTipClose');
+      if (smartLearnTipClose) smartLearnTipClose.addEventListener('click', function () {
+        var tip = document.getElementById('smartLearnTip');
+        if (tip) tip.hidden = true;
+        try { localStorage.setItem(SMART_TIP_KEY, '1'); } catch (e) {}
+      });
+
+      var AI_PROMPT_PREFIX =
+        'When responding, use ONLY the exact bracketed tokens from my message ' +
+        '(e.g., [NAME_1], [PHONE_1]). Do not invent new tokens or replace them ' +
+        'with descriptive labels like [Customer Name].\n\n';
+
+      cleanBtn.addEventListener('click', runClean);
+
+      clearBtn.addEventListener('click', function () {
+        input.value = '';
+        output.value = '';
+        stats.textContent = '0 sensitive items hidden';
+        stats.classList.remove('has-items');
+        outputSection.classList.remove('visible');
+        fileInfo.classList.remove('visible');
+        fileInfo.innerHTML = '';
+        currentFileName = null;
+        copyBtn.textContent = COPY_LABEL;
+        copyBtn.classList.remove('copied');
+        // Reset drag tracking and bulk queue too
+        dragDepth = 0;
+        dropzone.classList.remove('is-drag');
+        // Drop file chip back to the paperclip.
+        if (typeof hideFileChip === 'function') hideFileChip();
+        // Sync hero overlay (placeholder reappears when blurred + empty).
+        if (typeof refreshUnifiedInputState === 'function') refreshUnifiedInputState();
+        if (bulkMode) { bulkFiles = []; renderBulkList(); }
+        // Wipe the session — it's tied to "this batch of work"
+        clearSession(true);
+        input.focus();
+      });
+
+      input.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          runClean();
+        }
+      });
+
+      // -------- Copy --------
+      function copyToClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          return navigator.clipboard.writeText(text);
+        }
+        return new Promise(function (resolve, reject) {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            var ok = document.execCommand('copy');
+            ok ? resolve() : reject(new Error('copy-failed'));
+          } catch (e) { reject(e); }
+          finally { document.body.removeChild(ta); }
+        });
+      }
+
+      copyBtn.addEventListener('click', function () {
+        var text = output.value;
+        if (!text) return;
+        copyToClipboard(text).then(function () {
+          copyBtn.textContent = COPIED_LABEL;
+          copyBtn.classList.add('copied');
+          setTimeout(function () {
+            copyBtn.textContent = COPY_LABEL;
+            copyBtn.classList.remove('copied');
+          }, 2000);
+        }).catch(function () {
+          showToast('Could not copy to clipboard', true);
+        });
+      });
+
+      // P2.7 — copy prompt-template prefix + sanitized text in one paste.
+      copyPromptBtn.addEventListener('click', function () {
+        var text = output.value;
+        if (!text) return;
+        var orig = copyPromptBtn.textContent;
+        copyToClipboard(AI_PROMPT_PREFIX + text).then(function () {
+          copyPromptBtn.textContent = '✓ Copied with AI prompt';
+          copyPromptBtn.classList.add('copied');
+          setTimeout(function () {
+            copyPromptBtn.textContent = orig;
+            copyPromptBtn.classList.remove('copied');
+          }, 2200);
+        }).catch(function () { showToast('Could not copy to clipboard', true); });
+      });
+
+      // -------- Download --------
+      downloadBtn.addEventListener('click', function () {
+        var text = output.value;
+        if (!text) return;
+        var base = currentFileName || 'safesend';
+        var blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = base + '-sanitized.txt';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      });
+
+      // -------- File parsing --------
+      function fileExt(name) {
+        var i = name.lastIndexOf('.');
+        return i >= 0 ? name.slice(i + 1).toLowerCase() : '';
+      }
+
+      function readAsArrayBuffer(file) {
+        return new Promise(function (resolve, reject) {
+          var r = new FileReader();
+          r.onload = function () { resolve(r.result); };
+          r.onerror = function () { reject(r.error || new Error('read-failed')); };
+          r.readAsArrayBuffer(file);
+        });
+      }
+
+      function readAsText(file) {
+        return new Promise(function (resolve, reject) {
+          var r = new FileReader();
+          r.onload = function () { resolve(String(r.result || '')); };
+          r.onerror = function () { reject(r.error || new Error('read-failed')); };
+          r.readAsText(file);
+        });
+      }
+
+      function parseDocx(file) {
+        if (!window.mammoth) return Promise.reject(new Error('mammoth-missing'));
+        return readAsArrayBuffer(file).then(function (buf) {
+          return mammoth.extractRawText({ arrayBuffer: buf });
+        }).then(function (res) {
+          return res && res.value ? res.value : '';
+        });
+      }
+
+      function parsePdf(file) {
+        if (!window.pdfjsLib) return Promise.reject(new Error('pdfjs-missing'));
+        return readAsArrayBuffer(file).then(function (buf) {
+          return pdfjsLib.getDocument({ data: buf }).promise;
+        }).then(function (pdf) {
+          var pages = [];
+          var chain = Promise.resolve();
+          for (var i = 1; i <= pdf.numPages; i++) {
+            (function (pageNum) {
+              chain = chain.then(function () {
+                return pdf.getPage(pageNum).then(function (page) {
+                  return page.getTextContent();
+                }).then(function (content) {
+                  var line = content.items.map(function (it) { return it.str; }).join(' ');
+                  pages.push(line);
+                });
+              });
+            })(i);
+          }
+          return chain.then(function () { return pages.join('\n\n'); });
+        });
+      }
+
+      function parseXlsx(file) {
+        if (!window.XLSX) return Promise.reject(new Error('xlsx-missing'));
+        return readAsArrayBuffer(file).then(function (buf) {
+          var data = new Uint8Array(buf);
+          // cellText/cellDates: keep displayed text. rawNumbers:false in sheet_to_csv
+          // preserves leading zeros for cells stored as text-formatted numbers
+          // (e.g. phone "0512345678" stays "0512345678" instead of becoming 512345678).
+          // Caveat: cells originally typed as raw numbers in Excel have already lost
+          // their leading zeros at file-creation time — nothing we can do.
+          var wb = XLSX.read(data, { type: 'array', cellText: true, cellDates: true });
+          var parts = [];
+          wb.SheetNames.forEach(function (name) {
+            var csv = XLSX.utils.sheet_to_csv(wb.Sheets[name], { rawNumbers: false });
+            parts.push('--- Sheet: ' + name + ' ---\n' + csv);
+          });
+          return parts.join('\n\n');
+        });
+      }
+
+      function formatBytes(n) {
+        if (n < 1024) return n + ' B';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+        return (n / 1024 / 1024).toFixed(1) + ' MB';
+      }
+
+      function setBusy(busy, label) {
+        if (busy) {
+          dropzone.classList.add('is-busy');
+          // Visible feedback: show a busy chip in the corner. Also update the
+          // sr-only dropzoneText so screen readers announce the parse state.
+          if (typeof showFileChip === 'function') showFileChip(label || 'Parsing...', true);
+          if (dropzoneText) dropzoneText.innerHTML = '<span class="spinner" aria-hidden="true"></span>' + (label || 'Parsing...');
+        } else {
+          dropzone.classList.remove('is-busy');
+          if (dropzoneText) dropzoneText.textContent = DROP_DEFAULT;
+          // Caller (handleFile success / error) decides whether to show the
+          // final file chip or hide it — leave chip in busy state for now.
+        }
+      }
+
+      // Single dispatcher used by both single-file and bulk paths.
+      function parseFile(file) {
+        var ext = fileExt(file.name);
+        if (ext === 'txt' || file.type === 'text/plain') return readAsText(file);
+        if (ext === 'docx') return parseDocx(file);
+        if (ext === 'pdf') return parsePdf(file);
+        if (ext === 'xlsx' || ext === 'xls') return parseXlsx(file);
+        return Promise.reject(new Error('Unsupported file type: .' + (ext || '?')));
+      }
+
+      function handleFiles(fileList) {
+        if (!fileList || !fileList.length) return;
+        if (bulkMode) {
+          for (var i = 0; i < fileList.length; i++) addBulkFile(fileList[i]);
+          return;
+        }
+        handleFile(fileList[0]);
+      }
+
+      function handleFile(file) {
+        if (!file) return;
+        if (file.size > MAX_FILE_SIZE) {
+          var mb = (file.size / 1024 / 1024).toFixed(1);
+          showToast('File too large (' + mb + ' MB). Maximum is 10 MB. Try splitting the document.', true);
+          return;
+        }
+        var ext = fileExt(file.name);
+        currentFileName = file.name.replace(/\.[^.]+$/, '') || 'safesend';
+        fileInfo.innerHTML = '<strong>' + escapeHtml(file.name) + '</strong> (' + formatBytes(file.size) + ')';
+        fileInfo.classList.add('visible');
+        setBusy(true, 'Parsing ' + ext.toUpperCase() + '...');
+
+        parseFile(file).then(function (text) {
+          input.value = text || '';
+          // Programmatic .value set doesn't fire 'input' event — sync overlay
+          // state and trigger activation manually.
+          if (typeof refreshUnifiedInputState === 'function') refreshUnifiedInputState();
+          if (typeof activateApp === 'function') activateApp();
+          setBusy(false);
+          // Replace the busy chip with the final file chip.
+          if (typeof showFileChip === 'function') showFileChip(file.name + ' · ' + formatBytes(file.size), false);
+          showToast('File loaded — ready to sanitize');
+          input.focus();
+        }).catch(function (err) {
+          console.error('Parse failed:', err);
+          setBusy(false);
+          // Parse failed — drop the busy chip back to the paperclip.
+          if (typeof hideFileChip === 'function') hideFileChip();
+          var msg = (err && err.message) || '';
+          if (ext === 'pdf' && /password|encrypt/i.test(msg)) {
+            showToast('This PDF is password-protected. Please decrypt it first, then re-upload.', true);
+          } else if (ext === 'pdf' && /worker|fake/i.test(msg)) {
+            showToast('PDF parsing unavailable in this browser when opened from file://. Try Chrome, or host the page on a local server.', true);
+          } else if (/Unsupported file type/.test(msg)) {
+            showToast(msg, true);
+          } else {
+            showToast('Could not parse this file', true);
+          }
+        });
+      }
+
+      function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+      }
+
+      // -------- Drag & drop + unified-input wiring --------
+      // The unified hero input is a wrapper around the textarea#input plus a
+      // small corner paperclip button (and a file chip that swaps in after a
+      // successful upload). Click-to-browse lives on the explicit paperclip,
+      // not the wrapper, so clicking empty textarea space just focuses the
+      // textarea (lets the user paste) instead of opening the OS file picker.
+      var browseBtn      = document.getElementById('browseBtn');
+      var fileChip       = document.getElementById('fileChip');
+      var fileChipText   = document.getElementById('fileChipText');
+      var fileChipRemove = document.getElementById('fileChipRemove');
+
+      if (browseBtn) browseBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        fileInput.click();
+      });
+
+      function showFileChip(label, isBusy) {
+        if (!fileChip || !fileChipText || !browseBtn) return;
+        if (isBusy) {
+          fileChipText.innerHTML = '<span class="spinner" aria-hidden="true"></span>' + escapeHtml(label);
+          if (fileChipRemove) fileChipRemove.hidden = true;
+        } else {
+          fileChipText.textContent = label;
+          if (fileChipRemove) fileChipRemove.hidden = false;
+        }
+        fileChip.hidden = false;
+        browseBtn.hidden = true;
+      }
+      function hideFileChip() {
+        if (!fileChip || !browseBtn) return;
+        fileChip.hidden = true;
+        browseBtn.hidden = false;
+        if (fileChipRemove) fileChipRemove.hidden = false;
+      }
+      if (fileChipRemove) fileChipRemove.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        input.value = '';
+        currentFileName = null;
+        if (fileInfo) { fileInfo.classList.remove('visible'); fileInfo.innerHTML = ''; }
+        hideFileChip();
+        if (typeof refreshUnifiedInputState === 'function') refreshUnifiedInputState();
+        input.focus();
+      });
+
+      fileInput.addEventListener('change', function () {
+        if (fileInput.files && fileInput.files.length) {
+          activateApp();
+          handleFiles(fileInput.files);
+          fileInput.value = '';
+        }
+      });
+
+      // Progressive disclosure: until the user paste-types or uploads a file,
+      // only the hero (logo + headline + sub + unified input + "or try with
+      // example") is visible. The first interaction reveals the rest.
+      function activateApp() {
+        if (document.body.getAttribute('data-state') !== 'active') {
+          document.body.setAttribute('data-state', 'active');
+          // FIX 2 — re-fire the brain pulse now smart-section is visible.
+          if (smartIcon && !smartIcon.dataset.pulsedAfterActivate) {
+            smartIcon.dataset.pulsedAfterActivate = '1';
+            smartIcon.classList.remove('pulse');
+            void smartIcon.offsetWidth;
+            smartIcon.classList.add('pulse');
+            setTimeout(function () { smartIcon && smartIcon.classList.remove('pulse'); }, 1100);
+          }
+        }
+      }
+
+      // Hero unified-input overlay state.
+      function refreshUnifiedInputState() {
+        if (!dropzone) return;
+        if (input.value && input.value.length > 0) dropzone.classList.add('has-content');
+        else dropzone.classList.remove('has-content');
+      }
+      input.addEventListener('input', function () { refreshUnifiedInputState(); activateApp(); });
+      input.addEventListener('paste', function () {
+        // Defer so input.value reflects the pasted content.
+        setTimeout(function () { refreshUnifiedInputState(); activateApp(); }, 0);
+      });
+      input.addEventListener('focus', function () { dropzone && dropzone.classList.add('is-focus'); });
+      input.addEventListener('blur',  function () { dropzone && dropzone.classList.remove('is-focus'); });
+
+      // Counter-based drag tracking: dragenter/dragleave fire on every child
+      // element traversal, so we increment/decrement and only toggle the visual
+      // state when the counter actually crosses zero. Eliminates the flicker
+      // when dragging over the SVG icon or the text inside the dropzone.
+      dropzone.addEventListener('dragenter', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepth++;
+        dropzone.classList.add('is-drag');
+      });
+      dropzone.addEventListener('dragover', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      dropzone.addEventListener('dragleave', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepth--;
+        if (dragDepth <= 0) {
+          dragDepth = 0;
+          dropzone.classList.remove('is-drag');
+        }
+      });
+      dropzone.addEventListener('drop', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepth = 0;
+        dropzone.classList.remove('is-drag');
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          activateApp();
+          handleFiles(e.dataTransfer.files);
+        }
+      });
+
+      // Prevent the browser from navigating away on accidental drops outside the zone.
+      window.addEventListener('dragover', function (e) { e.preventDefault(); });
+      window.addEventListener('drop', function (e) { e.preventDefault(); });
+
+      // ---------- Modals ----------
+      function openModal(id) { var m=document.getElementById(id); if(!m) return; m.classList.add('visible'); var b=m.querySelector('button'); if(b) b.focus(); }
+      function closeAllModals() { var n=document.querySelectorAll('.modal.visible'); for(var i=0;i<n.length;i++) n[i].classList.remove('visible'); }
+      document.addEventListener('click', function (e) {
+        if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-close-modal')) {
+          var m = e.target.closest ? e.target.closest('.modal') : null;
+          if (m) m.classList.remove('visible');
+        }
+      });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAllModals(); });
+
+      // ---------- Mode + Tab switching ----------
+      function setMode(mode, opts) {
+        opts = opts || {};
+        if (mode === currentMode) return;
+        if (currentMode === 'restore' && session.active && !opts.skipPrompt) {
+          if (!window.confirm('Switching modes will clear your current session and remove ' + Object.keys(session.mappings).length + ' stored mappings. Continue?')) {
+            updateModeButtons(); return;
+          }
+        }
+        clearSession(true);
+        currentMode = mode;
+        try { localStorage.setItem(APP_MODE_KEY, mode); } catch (e) {}
+        updateModeButtons(); updateTabVisibility(); refreshSessionUI();
+        if (mode === 'restore') {
+          var seen = false;
+          try { seen = localStorage.getItem(TUTORIAL_KEY) === '1'; } catch (e) {}
+          if (!seen) { openModal('tutorialModal'); try { localStorage.setItem(TUTORIAL_KEY, '1'); } catch (e) {} }
+        }
+      }
+      function updateModeButtons() {
+        var anon = currentMode === 'anonymous';
+        modeAnonBtn.classList.toggle('active', anon);
+        modeAnonBtn.setAttribute('aria-checked', anon ? 'true' : 'false');
+        modeRestoreBtn.classList.toggle('active', !anon);
+        modeRestoreBtn.setAttribute('aria-checked', !anon ? 'true' : 'false');
+      }
+      function switchTab(tab) {
+        if (tab === 'restore' && currentMode !== 'restore') {
+          if (!window.confirm('The Restore tab needs Restore Mode. Enable it now?')) return;
+          setMode('restore', { skipPrompt: true });
+        }
+        currentTab = tab;
+        var sa = tab === 'sanitize';
+        paneSanitize.classList.toggle('active', sa);
+        paneRestore.classList.toggle('active', !sa);
+        tabSanitizeBtn.classList.toggle('active', sa);
+        tabRestoreBtn.classList.toggle('active', !sa);
+        tabSanitizeBtn.setAttribute('aria-selected', sa ? 'true' : 'false');
+        tabRestoreBtn.setAttribute('aria-selected', !sa ? 'true' : 'false');
+      }
+      function updateTabVisibility() {
+        if (currentMode === 'restore') tabRestoreBtn.hidden = false;
+        else { tabRestoreBtn.hidden = true; if (currentTab === 'restore') switchTab('sanitize'); }
+      }
+      modeAnonBtn.addEventListener('click', function () { setMode('anonymous'); });
+      modeRestoreBtn.addEventListener('click', function () { setMode('restore'); });
+      tabSanitizeBtn.addEventListener('click', function () { switchTab('sanitize'); });
+      tabRestoreBtn.addEventListener('click', function () { switchTab('restore'); });
+
+      // ---------- Session UI ----------
+      function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+      function refreshSessionUI() {
+        if (currentMode === 'anonymous') {
+          sessionBar.className = 'session-bar';
+          sessionInfo.textContent = '🔒 Anonymous mode · No data retained';
+          sessionActions.hidden = true; stopSessionTimer(); return;
+        }
+        if (!session.active) {
+          sessionBar.className = 'session-bar session-restore';
+          sessionInfo.textContent = '🔄 Restore mode · No mappings yet — sanitize something to start';
+          sessionActions.hidden = true; stopSessionTimer(); return;
+        }
+        var count = Object.keys(session.mappings).length;
+        // Idle timer is paused while the tab is hidden (the user is in the AI
+        // tab and we don't want to wipe their session under them).
+        if (sessionPaused) {
+          sessionBar.className = 'session-bar session-restore';
+          sessionInfo.textContent = '⏸ ' + count + ' mapping' + (count === 1 ? '' : 's') + ' · Session paused (tab inactive)';
+          sessionActions.hidden = false;
+          stopSessionTimer();
+          return;
+        }
+        var remaining = Math.max(0, SESSION_TIMEOUT - (Date.now() - session.lastActivity));
+        if (remaining === 0) { var n = count; clearSession(true); showToast('Session cleared after 30 minutes of inactivity (' + n + ' mappings wiped)'); return; }
+        var min = Math.floor(remaining / 60000), sec = Math.floor((remaining % 60000) / 1000);
+        var cls = remaining <= 60000 ? 'session-bar session-danger' : (remaining <= 5*60000 ? 'session-bar session-warn' : 'session-bar session-restore');
+        sessionBar.className = cls;
+        sessionInfo.textContent = '🔄 ' + count + ' mapping' + (count === 1 ? '' : 's') + ' · Auto-clears in ' + pad2(min) + ':' + pad2(sec);
+        sessionActions.hidden = false;
+        startSessionTimer();
+      }
+      function startSessionTimer() { if (!sessionTimerInterval) sessionTimerInterval = setInterval(refreshSessionUI, 1000); }
+      function stopSessionTimer() { if (sessionTimerInterval) { clearInterval(sessionTimerInterval); sessionTimerInterval = null; } }
+
+      // FIX 1 — pause idle timer when tab is hidden; reset to fresh 30-min
+      // window when user returns. Otherwise a long AI reply wipes the session.
+      document.addEventListener('visibilitychange', function () {
+        sessionPaused = !!document.hidden;
+        if (!sessionPaused && session.active) session.lastActivity = Date.now();
+        refreshSessionUI();
+      });
+
+      viewMappingsBtn.addEventListener('click', function () {
+        var keys = Object.keys(session.mappings).sort();
+        mappingsList.innerHTML = '';
+        if (!keys.length) { mappingsList.innerHTML = '<div class="custom-empty">No mappings stored.</div>'; }
+        else {
+          var frag = document.createDocumentFragment();
+          keys.forEach(function (k) {
+            var row = document.createElement('div'); row.className = 'mapping-row';
+            var key = document.createElement('span'); key.className = 'mapping-key'; key.textContent = k;
+            var val = document.createElement('span'); val.className = 'mapping-val'; val.textContent = session.mappings[k];
+            row.appendChild(key); row.appendChild(val); frag.appendChild(row);
+          });
+          mappingsList.appendChild(frag);
+        }
+        var minLeft = Math.floor(Math.max(0, SESSION_TIMEOUT - (Date.now() - session.lastActivity)) / 60000);
+        mappingsMeta.textContent = keys.length + ' value' + (keys.length === 1 ? '' : 's') + ' held in this tab\'s memory · Auto-clears in ' + minLeft + ' min';
+        openModal('mappingsModal');
+      });
+      clearSessionBtn.addEventListener('click', function () {
+        if (!session.active) return;
+        if (window.confirm('Clear session? ' + Object.keys(session.mappings).length + ' mappings will be wiped immediately.')) clearSession(false);
+      });
+
+      // ---------- Restore tab ----------
+      function runRestore() {
+        var src = restoreInput.value;
+        if (!src) { showToast('Paste an AI response first', true); return; }
+        if (!session.active) { showToast('No active session — nothing to restore', true); return; }
+        var r = restoreText(src);
+        restoreOutput.value = r.text;
+        var msg = r.matched + ' placeholder' + (r.matched === 1 ? '' : 's') + ' restored';
+        if (r.unmatched.length) msg += ' · ' + r.unmatched.length + ' unmatched';
+        restoreStats.textContent = msg;
+        restoreStats.classList.toggle('has-items', r.matched > 0);
+        restoreOutputSection.classList.remove('visible');
+        void restoreOutputSection.offsetWidth;
+        restoreOutputSection.classList.add('visible');
+        if (r.unmatched.length) showToast(r.unmatched.length + ' placeholder' + (r.unmatched.length === 1 ? '' : 's') + ' couldn\'t be matched — likely AI hallucinations', true);
+        touchSession();
+      }
+      restoreBtn.addEventListener('click', runRestore);
+      restoreInput.addEventListener('keydown', function (e) { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runRestore(); } });
+      restoreClearBtn.addEventListener('click', function () {
+        restoreInput.value = ''; restoreOutput.value = '';
+        restoreStats.textContent = '0 placeholders restored';
+        restoreStats.classList.remove('has-items');
+        restoreOutputSection.classList.remove('visible');
+        restoreInput.focus();
+      });
+      restoreCopyBtn.addEventListener('click', function () {
+        if (!restoreOutput.value) return;
+        copyToClipboard(restoreOutput.value).then(function () {
+          var orig = restoreCopyBtn.textContent;
+          restoreCopyBtn.textContent = '✓ Copied'; restoreCopyBtn.classList.add('copied');
+          setTimeout(function () { restoreCopyBtn.textContent = orig; restoreCopyBtn.classList.remove('copied'); }, 2000);
+        }).catch(function () { showToast('Could not copy to clipboard', true); });
+      });
+      restoreDownloadBtn.addEventListener('click', function () {
+        if (!restoreOutput.value) return;
+        var blob = new Blob([restoreOutput.value], { type: 'text/plain;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url; a.download = 'safesend-restored-' + Date.now() + '.txt';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      });
+
+      // Refresh session UI after every sanitize so timer + count update.
+      cleanBtn.addEventListener('click', refreshSessionUI);
+
+      // ---------- Custom patterns UI ----------
+      function renderCustomPatterns() {
+        customList.innerHTML = '';
+        customCount.textContent = customPatterns.length ? '(' + customPatterns.length + ')' : '';
+        if (!customPatterns.length) {
+          var empty = document.createElement('div'); empty.className = 'custom-empty';
+          empty.textContent = 'No custom patterns yet — add one below.';
+          customList.appendChild(empty); return;
+        }
+        customPatterns.forEach(function (cp) {
+          var row = document.createElement('div'); row.className = 'custom-row';
+          var sw = document.createElement('label'); sw.className = 'switch';
+          var inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!cp.enabled;
+          inp.setAttribute('aria-label', 'Enable pattern ' + cp.label);
+          inp.addEventListener('change', function () { cp.enabled = inp.checked; saveCustomPatterns(); });
+          var sl = document.createElement('span'); sl.className = 'slider';
+          sw.appendChild(inp); sw.appendChild(sl);
+          var code = document.createElement('code'); code.textContent = cp.regex; code.title = cp.regex;
+          var lab = document.createElement('span'); lab.className = 'custom-label-pill'; lab.textContent = '[' + cp.label + ']';
+          var rm = document.createElement('button'); rm.className = 'icon-btn'; rm.type = 'button'; rm.textContent = '✕';
+          rm.setAttribute('aria-label', 'Remove ' + cp.label);
+          rm.addEventListener('click', function () {
+            customPatterns = customPatterns.filter(function (x) { return x.id !== cp.id; });
+            saveCustomPatterns(); renderCustomPatterns();
+          });
+          row.appendChild(sw); row.appendChild(code); row.appendChild(lab); row.appendChild(rm);
+          customList.appendChild(row);
+        });
+      }
+      function tryAddCustom() {
+        var rx = customRegex.value.trim(), lab = customLabel.value.trim();
+        customError.textContent = '';
+        customRegex.classList.remove('invalid'); customLabel.classList.remove('invalid');
+        if (!rx) { customRegex.classList.add('invalid'); customError.textContent = 'Regex required.'; return; }
+        if (!lab) { customLabel.classList.add('invalid'); customError.textContent = 'Label required.'; return; }
+        try { new RegExp(rx, 'gu'); } catch (e) { customRegex.classList.add('invalid'); customError.textContent = 'Invalid regex: ' + e.message; return; }
+        var normalized = lab.replace(/^\[|\]$/g, '').toUpperCase().replace(/[^A-Z0-9_]/g, '_').replace(/^_+|_+$/g, '');
+        if (!normalized) { customLabel.classList.add('invalid'); customError.textContent = 'Label must contain letters or digits.'; return; }
+        customPatterns.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 8), regex: rx, label: normalized, enabled: true });
+        saveCustomPatterns(); renderCustomPatterns();
+        customRegex.value = ''; customLabel.value = '';
+        showToast('Custom pattern added: [' + normalized + ']');
+      }
+      addCustomBtn.addEventListener('click', tryAddCustom);
+      customRegex.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); tryAddCustom(); } });
+      customLabel.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); tryAddCustom(); } });
+
+      // ---------- Bulk mode ----------
+      function setBulkMode(on) {
+        bulkMode = on; bulkPanel.hidden = !on; fileInput.multiple = on;
+        if (!on) { bulkFiles = []; renderBulkList(); }
+        dropzoneText.textContent = on ? 'Drop files here or click — supports .txt, .docx, .pdf, .xlsx (≤50 files / 100 MB)' : DROP_DEFAULT;
+      }
+      function addBulkFile(file) {
+        if (bulkFiles.length >= BULK_MAX_FILES) { showToast('Bulk limit reached (' + BULK_MAX_FILES + ' files)', true); return false; }
+        if (file.size > MAX_FILE_SIZE) { showToast(file.name + ' exceeds 10 MB per-file limit', true); return false; }
+        var total = bulkFiles.reduce(function (s, f) { return s + f.size; }, 0) + file.size;
+        if (total > BULK_MAX_TOTAL) { showToast('Total batch exceeds 100 MB', true); return false; }
+        bulkFiles.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 6), file: file, name: file.name, size: file.size, status: 'pending', sanitized: '', error: '' });
+        renderBulkList(); return true;
+      }
+      function renderBulkList() {
+        bulkList.innerHTML = '';
+        if (!bulkFiles.length) {
+          var empty = document.createElement('div'); empty.className = 'custom-empty';
+          empty.textContent = 'Drop files into the upload area to queue them.';
+          bulkList.appendChild(empty);
+          bulkSanitizeBtn.disabled = true; bulkDownloadBtn.disabled = true; return;
+        }
+        var anyDone = false, anyPending = false;
+        bulkFiles.forEach(function (f) {
+          if (f.status === 'done') anyDone = true;
+          if (f.status === 'pending') anyPending = true;
+          var row = document.createElement('div'); row.className = 'bulk-row';
+          var icon = document.createElement('span');
+          icon.className = 'bulk-status-icon bulk-' + f.status;
+          icon.textContent = f.status === 'done' ? '✓' : f.status === 'error' ? '✕' : f.status === 'processing' ? '◐' : '○';
+          var nameWrap = document.createElement('div'); nameWrap.className = 'bulk-name';
+          var strong = document.createElement('strong'); strong.textContent = f.name;
+          var meta = document.createElement('span'); meta.className = 'bulk-meta';
+          meta.textContent = ' · ' + formatBytes(f.size) + (f.error ? ' · ' + f.error : '');
+          nameWrap.appendChild(strong); nameWrap.appendChild(meta);
+          var rm = document.createElement('button'); rm.className = 'icon-btn'; rm.type = 'button';
+          rm.textContent = '✕'; rm.setAttribute('aria-label', 'Remove ' + f.name);
+          rm.addEventListener('click', function () {
+            bulkFiles = bulkFiles.filter(function (x) { return x.id !== f.id; });
+            renderBulkList();
+          });
+          row.appendChild(icon); row.appendChild(nameWrap); row.appendChild(rm);
+          bulkList.appendChild(row);
+        });
+        // While processing, button stays disabled regardless of per-item state.
+        bulkSanitizeBtn.disabled = bulkProcessing || !anyPending;
+        bulkDownloadBtn.disabled = !anyDone;
+      }
+      function renderBulkProgress() {
+        if (!bulkProgress || !bulkProgressLabel || !bulkProgressFill) return;
+        if (!bulkProcessing || bulkProgressTotal === 0) {
+          bulkProgress.hidden = true;
+          bulkProgressFill.style.width = '0%';
+          return;
+        }
+        bulkProgress.hidden = false;
+        bulkProgressLabel.textContent = 'Processing ' + Math.min(bulkProgressDone + 1, bulkProgressTotal) + ' of ' + bulkProgressTotal + ' files...';
+        var pct = Math.round((bulkProgressDone / bulkProgressTotal) * 100);
+        bulkProgressFill.style.width = pct + '%';
+      }
+      function processBulkAll() {
+        // FIX 3 — guard against parallel chains from a double-click.
+        if (bulkProcessing) return;
+        bulkProcessing = true;
+        bulkSanitizeBtn.disabled = true;
+        bulkProgressTotal = bulkFiles.filter(function (f) { return f.status !== 'done'; }).length;
+        bulkProgressDone = 0;
+        renderBulkProgress();
+        var idx = 0;
+        function next() {
+          if (idx >= bulkFiles.length) {
+            bulkProcessing = false;
+            bulkProgressTotal = 0;
+            bulkProgressDone = 0;
+            renderBulkProgress();
+            renderBulkList();
+            var done = bulkFiles.filter(function (f) { return f.status === 'done'; }).length;
+            var err = bulkFiles.filter(function (f) { return f.status === 'error'; }).length;
+            showToast(done + ' of ' + bulkFiles.length + ' file' + (bulkFiles.length === 1 ? '' : 's') + ' processed' + (err ? ' · ' + err + ' error(s)' : ''));
+            refreshSessionUI(); return;
+          }
+          var item = bulkFiles[idx++];
+          if (item.status === 'done') { next(); return; }
+          item.status = 'processing'; renderBulkList();
+          parseFile(item.file).then(function (text) {
+            item.sanitized = clean(text).cleanedText; item.status = 'done';
+            bulkProgressDone++;
+            renderBulkProgress();
+            next();
+          }).catch(function (err) {
+            item.status = 'error'; item.error = (err && err.message) || 'parse failed';
+            bulkProgressDone++;
+            renderBulkProgress();
+            next();
+          });
+        }
+        next();
+      }
+      function downloadBulkZip() {
+        if (typeof JSZip === 'undefined') { showToast('JSZip not loaded', true); return; }
+        var zip = new JSZip(), added = 0;
+        bulkFiles.forEach(function (item) {
+          if (item.status === 'done' && item.sanitized) {
+            var base = item.name.replace(/\.[^.]+$/, '') || 'file';
+            zip.file(base + '-sanitized.txt', item.sanitized); added++;
+          }
+        });
+        if (!added) { showToast('Nothing to download yet', true); return; }
+        zip.generateAsync({ type: 'blob' }).then(function (blob) {
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url; a.download = 'safesend-batch-' + Date.now() + '.zip';
+          document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        }).catch(function (e) { console.error('ZIP failed:', e); showToast('Could not build ZIP', true); });
+      }
+      bulkToggleEl.addEventListener('change', function () { setBulkMode(bulkToggleEl.checked); });
+      bulkSanitizeBtn.addEventListener('click', processBulkAll);
+      bulkDownloadBtn.addEventListener('click', downloadBulkZip);
+      bulkClearBtn.addEventListener('click', function () { bulkFiles = []; renderBulkList(); });
+
+      // ---------- Smart Learn UI ----------
+      function renderSmartLibrary() {
+        libraryList.innerHTML = '';
+        var n = smartLibrary.entities.length;
+        smartCount.textContent = n + ' learned';
+        libraryCount.textContent = n ? '(' + n + ' entit' + (n === 1 ? 'y' : 'ies') + ')' : '';
+        if (!n) {
+          var empty = document.createElement('div');
+          empty.className = 'custom-empty';
+          empty.textContent = 'Your library is empty. Highlight any sensitive word in the text below to teach SafeSend. Try the example: "Customer: John Smith" — select "John Smith" and click Person.';
+          libraryList.appendChild(empty);
+          return;
+        }
+        var groups = {};
+        smartLibrary.entities.forEach(function (e) { (groups[e.type] = groups[e.type] || []).push(e); });
+        Object.keys(groups).sort().forEach(function (cat) {
+          var ents = groups[cat];
+          var info = getCategoryInfo(cat);
+          var group = document.createElement('div'); group.className = 'library-cat-group';
+          var hd = document.createElement('div'); hd.className = 'library-cat-header';
+          hd.innerHTML = '<span>' + info.emoji + '</span><span>' + info.label + '</span><span class="library-cat-count">(' + ents.length + ')</span>';
+          group.appendChild(hd);
+          ents.forEach(function (ent) {
+            var row = document.createElement('div'); row.className = 'library-item' + (ent.enabled ? '' : ' disabled');
+            var sw = document.createElement('label'); sw.className = 'switch';
+            var inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = ent.enabled;
+            inp.setAttribute('aria-label', 'Enable ' + ent.canonical);
+            inp.addEventListener('change', function () {
+              ent.enabled = inp.checked;
+              row.classList.toggle('disabled', !ent.enabled);
+              saveSmartLibrary(); buildSmartRegex();
+            });
+            sw.appendChild(inp); var sl = document.createElement('span'); sl.className = 'slider'; sw.appendChild(sl);
+            row.appendChild(sw);
+            var txt = document.createElement('span'); txt.className = 'library-item-text';
+            var aliasSuffix = (ent.aliases && ent.aliases.length) ? ' + ' + ent.aliases.length + ' alias' + (ent.aliases.length === 1 ? '' : 'es') : '';
+            txt.textContent = ent.canonical + aliasSuffix;
+            txt.title = ent.canonical + (ent.aliases && ent.aliases.length ? '\nAliases: ' + ent.aliases.join(', ') : '') + '\nSeen: ' + (ent.sources || 1);
+            row.appendChild(txt);
+            var edit = document.createElement('button'); edit.className = 'icon-btn'; edit.type = 'button';
+            edit.textContent = '✎'; edit.title = 'Edit canonical / aliases';
+            edit.setAttribute('aria-label', 'Edit ' + ent.canonical);
+            edit.addEventListener('click', function () {
+              var nc = window.prompt('Canonical form:', ent.canonical);
+              if (nc === null) return;
+              nc = nc.trim(); if (!nc) return;
+              var na = window.prompt('Aliases (comma-separated):', (ent.aliases || []).join(', '));
+              if (na === null) return;
+              pushUndo('Edited "' + ent.canonical + '"');
+              ent.canonical = nc;
+              ent.aliases = na.split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
+              saveSmartLibrary(); buildSmartRegex(); renderSmartLibrary();
+            });
+            row.appendChild(edit);
+            var del = document.createElement('button'); del.className = 'icon-btn'; del.type = 'button';
+            del.textContent = '✕'; del.title = 'Delete';
+            del.setAttribute('aria-label', 'Delete ' + ent.canonical);
+            del.addEventListener('click', function () {
+              pushUndo('Deleted "' + ent.canonical + '"');
+              smartLibrary.entities = smartLibrary.entities.filter(function (x) { return x.id !== ent.id; });
+              saveSmartLibrary(); buildSmartRegex(); renderSmartLibrary();
+            });
+            row.appendChild(del);
+            group.appendChild(row);
+          });
+          libraryList.appendChild(group);
+        });
+      }
+
+      function showLearnPopup(text, sourceTa, x, y) {
+        pendingSelection = { text: text, source: sourceTa };
+        learnPopupValue.textContent = text;
+        var suggested = suggestCategory(text);
+        pendingSelection.category = suggested;
+        var sInfo = getCategoryInfo(suggested);
+        learnPopupSuggested.textContent = sInfo.emoji + ' ' + sInfo.label;
+        // Rebuild category buttons
+        learnPopupCats.innerHTML = '';
+        var allCats = BUILTIN_CATS.slice();
+        smartLibrary.customCategories.forEach(function (c) {
+          if (!allCats.find(function (b) { return b.key === c; })) {
+            allCats.push({ key: c, label: c.charAt(0) + c.slice(1).toLowerCase().replace(/_/g, ' '), emoji: '🏷️' });
+          }
+        });
+        allCats.push({ key: '__CUSTOM__', label: 'Custom', emoji: '✏️' });
+        allCats.forEach(function (cat) {
+          var b = document.createElement('button');
+          b.type = 'button'; b.className = 'cat-btn';
+          if (cat.key === suggested) b.classList.add('selected');
+          b.textContent = cat.emoji + ' ' + cat.label;
+          b.setAttribute('aria-label', 'Category ' + cat.label);
+          b.addEventListener('click', function () {
+            for (var i = 0; i < learnPopupCats.children.length; i++) learnPopupCats.children[i].classList.remove('selected');
+            b.classList.add('selected');
+            if (cat.key === '__CUSTOM__') {
+              var name = window.prompt('Name this category:');
+              if (!name || !name.trim()) { b.classList.remove('selected'); return; }
+              var normalized = name.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_').replace(/^_+|_+$/g, '');
+              if (!normalized) return;
+              if (smartLibrary.customCategories.indexOf(normalized) < 0) {
+                smartLibrary.customCategories.push(normalized); saveSmartLibrary();
+              }
+              pendingSelection.category = normalized;
+              b.textContent = '🏷️ ' + normalized.charAt(0) + normalized.slice(1).toLowerCase().replace(/_/g, ' ');
+            } else {
+              pendingSelection.category = cat.key;
+            }
+          });
+          learnPopupCats.appendChild(b);
+        });
+        // Context rule offer (only when source = input textarea)
+        var ctx = (sourceTa === input) ? detectContextLabel(sourceTa.value, sourceTa.selectionStart) : null;
+        if (ctx) {
+          learnPopupContext.hidden = false;
+          learnContextWord.textContent = ctx;
+          learnContextCheck.checked = false;
+          pendingSelection.contextWord = ctx;
+        } else {
+          learnPopupContext.hidden = true;
+          pendingSelection.contextWord = null;
+        }
+        // Position popup near the click coordinates, clamped to viewport.
+        var popupW = 320;
+        var px = Math.max(12, Math.min((x || 0), (window.innerWidth || 1200) - popupW - 12));
+        var py = Math.max(12, (y || 0) + 12);
+        learnPopup.style.left = px + 'px';
+        learnPopup.style.top = py + 'px';
+        learnPopup.hidden = false;
+        // Screen reader announcement happens via aria-label + content change.
+        learnAlwaysBtn.focus();
+      }
+      function hideLearnPopup() {
+        learnPopup.hidden = true;
+        pendingSelection = null;
+      }
+      // Find an existing entity that overlaps with `text` (canonical or alias).
+      // Returns { ent, kind } where kind ∈ 'exact'|'alias-of'|'canonical-of'|null.
+      function findRelatedEntity(text, type) {
+        var lower = text.toLowerCase();
+        for (var i = 0; i < smartLibrary.entities.length; i++) {
+          var e = smartLibrary.entities[i];
+          if (e.type !== type) continue;
+          var forms = entityForms(e).map(function (f) { return f.toLowerCase(); });
+          if (forms.indexOf(lower) >= 0) return { ent: e, kind: 'exact' };
+          // Selection is shorter form of canonical (e.g. "خالد" vs "خالد الشهري")
+          if (e.canonical.toLowerCase().indexOf(lower) >= 0 && lower.length < e.canonical.length) {
+            return { ent: e, kind: 'alias-of' };
+          }
+          // Selection is longer than canonical (promote it)
+          if (lower.indexOf(e.canonical.toLowerCase()) >= 0 && lower.length > e.canonical.length) {
+            return { ent: e, kind: 'canonical-of' };
+          }
+        }
+        return null;
+      }
+
+      function pushUndo(label) {
+        // Snapshot the entire smartLibrary so a single undo restores everything.
+        try { undoStack.push({ label: label, snap: JSON.stringify(smartLibrary), ts: Date.now() }); }
+        catch (e) {}
+        if (undoStack.length > 20) undoStack.shift();
+        showUndoToast(label);
+      }
+      function popUndo() {
+        var entry = undoStack.pop();
+        if (!entry) { showToast('Nothing to undo'); return; }
+        try {
+          smartLibrary = JSON.parse(entry.snap);
+          saveSmartLibrary(); buildSmartRegex(); renderSmartLibrary();
+          if (input.value) runClean();
+          showToast('Undone: ' + entry.label);
+        } catch (e) { showToast('Could not undo', true); }
+      }
+      var undoToastTimer = null;
+      function showUndoToast(label) {
+        // Reuse the standard toast; the keyboard Ctrl+Z handler is the real undo path.
+        showToast('✓ ' + label + ' (Ctrl+Z to undo)');
+      }
+
+      function learnNow(remember) {
+        if (!pendingSelection) return;
+        var sel = pendingSelection;
+        var type = sel.category;
+        if (remember) {
+          // Look for related entity (alias merge opportunity).
+          var related = findRelatedEntity(sel.text, type);
+          pushUndo('Learned "' + sel.text + '"');
+          if (related && related.kind === 'exact') {
+            related.ent.sources = (related.ent.sources || 0) + 1;
+            related.ent.lastSeen = new Date().toISOString();
+            showToast('Already learned — updated count');
+          } else if (related && related.kind === 'alias-of') {
+            // Selection is shorter form. Ask the user.
+            var msg = 'This looks like a shorter form of "' + related.ent.canonical + '".\n\n' +
+                      'OK = add as alias to that entity\n' +
+                      'Cancel = create a separate entity';
+            if (window.confirm(msg)) {
+              if (related.ent.aliases.indexOf(sel.text) < 0) related.ent.aliases.push(sel.text);
+              related.ent.lastSeen = new Date().toISOString();
+              showToast('🔗 Added as alias of "' + related.ent.canonical + '"');
+            } else {
+              addNewEntity(sel.text, type);
+            }
+          } else if (related && related.kind === 'canonical-of') {
+            // Selection is longer — promote to canonical, demote old.
+            var oldCanonical = related.ent.canonical;
+            related.ent.canonical = sel.text;
+            if (related.ent.aliases.indexOf(oldCanonical) < 0) related.ent.aliases.push(oldCanonical);
+            related.ent.lastSeen = new Date().toISOString();
+            showToast('🔼 Promoted to canonical, kept "' + oldCanonical + '" as alias');
+          } else {
+            addNewEntity(sel.text, type);
+          }
+          if (sel.contextWord && learnContextCheck.checked) {
+            // Attach context label to the most recent entity for this type.
+            var target = (related && related.ent) || smartLibrary.entities[smartLibrary.entities.length - 1];
+            if (target) {
+              target.contextLabels = target.contextLabels || [];
+              if (target.contextLabels.indexOf(sel.contextWord) < 0) target.contextLabels.push(sel.contextWord);
+            }
+          }
+          saveSmartLibrary(); buildSmartRegex(); renderSmartLibrary();
+        } else {
+          // Just-this-once: temporarily add an entity, run clean, remove it.
+          var tmp = { id: 'tmp-' + Math.random(), canonical: sel.text, aliases: [], type: type, placeholder: '['+type+']', confidence: 100, sources: 1, enabled: true };
+          smartLibrary.entities.push(tmp);
+          buildSmartRegex();
+          if (input.value) runClean();
+          smartLibrary.entities = smartLibrary.entities.filter(function (x) { return x.id !== tmp.id; });
+          buildSmartRegex();
+          showToast('Hidden once — not saved to library');
+          hideLearnPopup();
+          return;
+        }
+        hideLearnPopup();
+        if (input.value) runClean();
+      }
+      function addNewEntity(text, type) {
+        var info = getCategoryInfo(type);
+        smartLibrary.entities.push({
+          id: 'e-' + Math.random().toString(36).slice(2, 8),
+          canonical: text,
+          aliases: [],
+          type: type,
+          placeholder: '[' + type + ']',
+          confidence: 100,
+          sources: 1,
+          enabled: true,
+          createdAt: new Date().toISOString(),
+          lastSeen: new Date().toISOString()
+        });
+        showToast(info.emoji + ' Learned: SafeSend will always hide this');
+      }
+      learnAlwaysBtn.addEventListener('click', function () { learnNow(true); });
+      learnOnceBtn.addEventListener('click', function () { learnNow(false); });
+
+      function attachSelectionListener(textarea) {
+        function handle(e) {
+          // Defer one tick so selectionStart/End are updated.
+          setTimeout(function () {
+            var s = textarea.selectionStart, en = textarea.selectionEnd;
+            if (s == null || s === en) return;
+            var text = textarea.value.substring(s, en).trim();
+            if (!text || text.length > 100) return;
+            // Don't trigger on placeholder selections like "[NAME_1]"
+            if (PLACEHOLDER_RE.test(text)) return;
+            var x = 0, y = 0;
+            if (e) {
+              if (typeof e.pageX === 'number') { x = e.pageX; y = e.pageY; }
+              else if (e.changedTouches && e.changedTouches[0]) {
+                x = e.changedTouches[0].pageX; y = e.changedTouches[0].pageY;
+              }
+            }
+            if (!x && !y) {
+              var r = textarea.getBoundingClientRect();
+              x = r.left + r.width / 2; y = r.bottom + window.scrollY;
+            }
+            showLearnPopup(text, textarea, x, y);
+          }, 0);
+        }
+        textarea.addEventListener('mouseup', handle);
+        textarea.addEventListener('touchend', handle);
+        textarea.addEventListener('keyup', function (e) {
+          if (e.shiftKey || (e.key && /Arrow|Home|End/.test(e.key))) handle(null);
+        });
+      }
+      // Hide popup on outside click / Escape.
+      document.addEventListener('mousedown', function (e) {
+        if (!learnPopup.hidden && !learnPopup.contains(e.target) &&
+            e.target !== input && e.target !== output) hideLearnPopup();
+      });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !learnPopup.hidden) hideLearnPopup(); });
+
+      // Library actions
+      function loadExampleSnippet() {
+        input.value = 'Manager: Mohammed Ahmed (Employee #EMP-2847) joined Al-Emaar للمقاولات in 2020.\nContact: m.ahmed@example.com or +966 50 123 4567.\nProject: Vision-X Phase 3.\nClient: Acme Corp Ltd.';
+        if (typeof refreshUnifiedInputState === 'function') refreshUnifiedInputState();
+        if (typeof activateApp === 'function') activateApp();
+        switchTab && switchTab('sanitize');
+        if (input.scrollIntoView) input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        input.focus();
+        showToast('Sample loaded — sanitize, then highlight any word to teach SafeSend');
+      }
+      tryExampleBtn.addEventListener('click', loadExampleSnippet);
+
+      // Hero "or try with example →" link (P2.1)
+      var ctaExample = document.getElementById('ctaExample');
+      if (ctaExample) ctaExample.addEventListener('click', loadExampleSnippet);
+      exportLibBtn.addEventListener('click', function () {
+        var blob = new Blob([JSON.stringify(smartLibrary, null, 2)], { type: 'application/json' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url; a.download = 'safesend-library-' + Date.now() + '.json';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        showToast('Library exported');
+      });
+      importLibBtn.addEventListener('click', function () { importLibInput.click(); });
+      importLibInput.addEventListener('change', function () {
+        var f = importLibInput.files && importLibInput.files[0];
+        if (!f) return;
+        var r = new FileReader();
+        r.onload = function () {
+          try {
+            var p = JSON.parse(String(r.result || ''));
+            var added = mergeImportedLibrary(p);
+            saveSmartLibrary(); buildSmartRegex(); renderSmartLibrary();
+            showToast('Imported ' + added + ' entit' + (added === 1 ? 'y' : 'ies'));
+          } catch (e) { showToast('Could not parse JSON', true); }
+          importLibInput.value = '';
+        };
+        r.onerror = function () { showToast('Could not read file', true); };
+        r.readAsText(f);
+      });
+      function mergeImportedLibrary(p) {
+        var added = 0;
+        // New entity-shape import
+        (p.entities || []).forEach(function (it) {
+          if (it && it.canonical && it.type) {
+            smartLibrary.entities.push({
+              id: 'e-' + Math.random().toString(36).slice(2, 8),
+              canonical: it.canonical,
+              aliases: Array.isArray(it.aliases) ? it.aliases.slice() : [],
+              type: it.type,
+              placeholder: it.placeholder || ('[' + it.type + ']'),
+              confidence: typeof it.confidence === 'number' ? it.confidence : 100,
+              sources: it.sources || 1,
+              enabled: it.enabled !== false,
+              createdAt: it.createdAt || new Date().toISOString(),
+              lastSeen: it.lastSeen || new Date().toISOString(),
+              contextLabels: Array.isArray(it.contextLabels) ? it.contextLabels.slice() : []
+            });
+            added++;
+          }
+        });
+        // Backward-compat: old item-shape import
+        (p.items || []).forEach(function (it) {
+          if (it && it.text && it.category) {
+            smartLibrary.entities.push({
+              id: 'e-' + Math.random().toString(36).slice(2, 8),
+              canonical: it.text, aliases: [],
+              type: it.category, placeholder: '[' + it.category + ']',
+              confidence: 100, sources: 1, enabled: it.enabled !== false,
+              createdAt: it.createdAt ? new Date(it.createdAt).toISOString() : new Date().toISOString(),
+              lastSeen: new Date().toISOString()
+            });
+            added++;
+          }
+        });
+        (p.customCategories || []).forEach(function (c) {
+          if (typeof c === 'string' && smartLibrary.customCategories.indexOf(c) < 0) smartLibrary.customCategories.push(c);
+        });
+        return added;
+      }
+      clearLibBtn.addEventListener('click', function () {
+        if (!smartLibrary.entities.length) return;
+        if (window.confirm('Clear the entire library? ' + smartLibrary.entities.length + ' entit' + (smartLibrary.entities.length === 1 ? 'y' : 'ies') + ' will be wiped.')) {
+          pushUndo('Cleared library (' + smartLibrary.entities.length + ' entities)');
+          smartLibrary = defaultMemory();
+          saveSmartLibrary(); buildSmartRegex(); renderSmartLibrary();
+        }
+      });
+      // Ctrl/Cmd+Z anywhere → undo last Smart Memory action.
+      document.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) {
+          // Don't fight native undo while editing input/textarea fields.
+          var t = e.target && e.target.tagName;
+          if (t === 'TEXTAREA' || t === 'INPUT') return;
+          e.preventDefault();
+          popUndo();
+        }
+      });
+
+      // ---------- Confidence panel + Review queue ----------
+      function tierFor(score) {
+        if (score >= 85) return 'high';
+        if (score >= 60) return 'med';
+        return 'low';
+      }
+      function renderConfidence() {
+        var meta = lastConfidenceMeta || [];
+        if (!meta.length) {
+          confidenceBar.hidden = true;
+          detectionPanel.hidden = true;
+          return;
+        }
+        var counts = { high: 0, med: 0, low: 0 };
+        meta.forEach(function (m) { counts[tierFor(m.score)]++; });
+        confHighEl.textContent = '🟢 ' + counts.high + ' confident';
+        confMedEl.textContent  = '🟡 ' + counts.med  + ' medium';
+        confLowEl.textContent  = '🟠 ' + counts.low  + ' needs review';
+        confidenceBar.hidden = false;
+        detectionPanel.hidden = false;
+        detectionCount.textContent = '(' + meta.length + ')';
+        renderDetectionList();
+      }
+      function renderDetectionList() {
+        detectionList.innerHTML = '';
+        var meta = (lastConfidenceMeta || []).slice().sort(function (a, b) { return b.score - a.score; });
+        if (!meta.length) {
+          var empty = document.createElement('div'); empty.className = 'custom-empty';
+          empty.textContent = 'No detections yet — sanitize some text first.';
+          detectionList.appendChild(empty); return;
+        }
+        meta.forEach(function (m) {
+          var row = document.createElement('div'); row.className = 'detection-row';
+          var dot = document.createElement('span'); dot.className = 'dot dot-' + tierFor(m.score);
+          var key = document.createElement('span'); key.className = 'detection-key';
+          key.textContent = m.placeholder || ('?' + m.type + '?');
+          var val = document.createElement('span'); val.className = 'detection-val';
+          val.textContent = m.value;
+          val.title = m.value + '\n\nReasons:\n' + (m.reasons || []).map(function (r) { return (r.pts >= 0 ? '+' : '') + r.pts + '  ' + r.why; }).join('\n');
+          var meta2 = document.createElement('span'); meta2.className = 'detection-meta';
+          meta2.textContent = m.score + '%';
+          row.appendChild(dot); row.appendChild(key); row.appendChild(val); row.appendChild(meta2);
+          detectionList.appendChild(row);
+        });
+      }
+
+      // Review modal — focused, keyboard-first card review.
+      var reviewIdx = 0, reviewItems = [];
+      function openReview() {
+        reviewItems = (lastConfidenceMeta || []).filter(function (m) { return tierFor(m.score) !== 'high' || m.source === 'arabic-suggest'; });
+        if (!reviewItems.length) { showToast('Everything is already high-confidence — nothing to review'); return; }
+        reviewIdx = 0; renderReviewCard(); openModal('reviewModal');
+      }
+      function makeBtn(cls, label, fn) {
+        var b = document.createElement('button'); b.className = 'btn ' + cls; b.type = 'button';
+        b.textContent = label; b.addEventListener('click', fn); return b;
+      }
+      function renderReviewCard() {
+        var item = reviewItems[reviewIdx]; if (!item) return;
+        reviewProgress.textContent = (reviewIdx + 1) + ' of ' + reviewItems.length;
+        reviewProgressFill.style.width = ((reviewIdx + 1) / reviewItems.length * 100) + '%';
+        reviewBody.innerHTML = '';
+        if (input && input.value && item.value) {
+          var idx = input.value.indexOf(item.value);
+          if (idx >= 0) {
+            var pre = input.value.substring(Math.max(0, idx - 40), idx);
+            var post = input.value.substring(idx + item.value.length, Math.min(input.value.length, idx + item.value.length + 40));
+            var c = document.createElement('div'); c.className = 'review-context';
+            c.innerHTML = '...' + escapeHtml(pre) + '<mark>' + escapeHtml(item.value) + '</mark>' + escapeHtml(post) + '...';
+            reviewBody.appendChild(c);
+          }
+        }
+        var det = document.createElement('div'); det.className = 'review-detected'; det.textContent = item.value; reviewBody.appendChild(det);
+        var info = getCategoryInfo(item.type === 'NAME?' ? 'PERSON' : item.type) || { emoji: '🏷️', label: item.type };
+        var sug = document.createElement('div'); sug.className = 'review-suggested';
+        sug.textContent = 'Suggested: ' + info.emoji + ' ' + info.label + ' (' + item.score + '%)';
+        reviewBody.appendChild(sug);
+        var rea = document.createElement('div'); rea.className = 'review-reasons';
+        (item.reasons || []).forEach(function (r) {
+          var d = document.createElement('div');
+          d.textContent = (r.pts >= 0 ? '✓ ' : '✕ ') + r.why + '  (' + (r.pts >= 0 ? '+' : '') + r.pts + ')';
+          rea.appendChild(d);
+        });
+        reviewBody.appendChild(rea);
+        var actions = document.createElement('div'); actions.className = 'review-actions';
+        actions.appendChild(makeBtn('btn-primary',   'Confirm [1]',     reviewConfirm));
+        actions.appendChild(makeBtn('btn-ghost',     'Reject [2]',      reviewReject));
+        actions.appendChild(makeBtn('btn-secondary', 'Change Type [3]', reviewChangeType));
+        reviewBody.appendChild(actions);
+      }
+      function reviewConfirm() {
+        var item = reviewItems[reviewIdx]; if (!item) return;
+        var type = item.type === 'NAME?' ? 'PERSON' : item.type;
+        smartLibrary.entities.push({
+          id: 'rv-' + Math.random().toString(36).slice(2, 6),
+          canonical: item.value, aliases: [], type: type, placeholder: '[' + type + ']',
+          confidence: 100, sources: 1, enabled: true,
+          createdAt: new Date().toISOString(), lastSeen: new Date().toISOString()
+        });
+        saveSmartLibrary(); buildSmartRegex(); renderSmartLibrary(); reviewNext();
+      }
+      function reviewReject() {
+        var item = reviewItems[reviewIdx]; if (!item) return;
+        smartLibrary.rejectedSignals.push({ value: item.value, type: item.type, ts: Date.now() });
+        saveSmartLibrary(); reviewNext();
+      }
+      function reviewChangeType() {
+        var item = reviewItems[reviewIdx]; if (!item) return;
+        var nt = window.prompt('Change type to: ' + BUILTIN_CATS.map(function (c) { return c.key; }).join(' / ') + '\n(or any custom name)', item.type);
+        if (!nt) return;
+        item.type = nt.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+        renderReviewCard();
+      }
+      function reviewNext() {
+        if (reviewIdx + 1 >= reviewItems.length) { closeAllModals(); showToast('Review complete'); if (input.value) runClean(); return; }
+        reviewIdx++; renderReviewCard();
+      }
+      function reviewPrev() { if (reviewIdx > 0) { reviewIdx--; renderReviewCard(); } }
+      reviewBtn.addEventListener('click', openReview);
+      reviewNextBtn.addEventListener('click', reviewNext);
+      reviewPrevBtn.addEventListener('click', reviewPrev);
+      // Keyboard shortcuts inside the review modal.
+      document.addEventListener('keydown', function (e) {
+        var modal = document.getElementById('reviewModal');
+        if (!modal || !modal.classList.contains('visible')) return;
+        if (e.key === '1' || e.key === 'Enter') { e.preventDefault(); reviewConfirm(); }
+        else if (e.key === '2') { e.preventDefault(); reviewReject(); }
+        else if (e.key === '3') { e.preventDefault(); reviewChangeType(); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); reviewPrev(); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); reviewNext(); }
+      });
+
+      // Refresh the confidence + detection panels after every sanitize.
+      cleanBtn.addEventListener('click', renderConfidence);
+
+      // ---------- Init + test hook ----------
+      (function init() {
+        var savedMode = null;
+        try { savedMode = localStorage.getItem(APP_MODE_KEY); } catch (e) {}
+        if (savedMode === 'restore') { currentMode = 'restore'; updateModeButtons(); updateTabVisibility(); }
+        loadCustomPatterns(); renderCustomPatterns();
+        loadSmartLibrary(); renderSmartLibrary();
+        renderBulkList(); refreshSessionUI();
+        attachSelectionListener(input);
+        attachSelectionListener(output);
+        attachSelectionListener(restoreInput);
+        attachSelectionListener(restoreOutput);
+        // Stop the brain pulse after one cycle so it doesn't loop.
+        setTimeout(function () { if (smartIcon) smartIcon.classList.remove('pulse'); }, 1100);
+        window.addEventListener('beforeunload', function () { clearSession(true); });
+        // If the browser restored a non-empty value into the input on reload,
+        // skip the initial state and reveal the app immediately.
+        if (input && input.value && input.value.length > 0) {
+          if (typeof refreshUnifiedInputState === 'function') refreshUnifiedInputState();
+          if (typeof activateApp === 'function') activateApp();
+        }
+      })();
+
+      // Test entry points (no DOM required) — kept minimal, no telemetry
+      window.SafeSend = {
+        clean: clean, restoreText: restoreText, luhnCheck: luhnCheck, validCardNumber: validCardNumber,
+        setMode: function (m) { currentMode = m; },
+        getSession: function () { return session; },
+        isSessionPaused: function () { return sessionPaused; },
+        // Test hooks (mirror the real visibilitychange handler + bulk guard).
+        simulateVisibility: function (hidden) {
+          sessionPaused = !!hidden;
+          if (!sessionPaused && session.active) session.lastActivity = Date.now();
+          refreshSessionUI();
+        },
+        _bulkProcessing: function () { return bulkProcessing; },
+        _setBulkProcessing: function (v) { bulkProcessing = !!v; },
+        _runBulkAll: function () { processBulkAll(); },
+        clearSession: clearSession,
+        addCustomPattern: function (rx, lab) {
+          try { new RegExp(rx, 'gu'); } catch (e) { return { ok: false, error: e.message }; }
+          var n = String(lab || '').replace(/^\[|\]$/g, '').toUpperCase().replace(/[^A-Z0-9_]/g, '_').replace(/^_+|_+$/g, '');
+          if (!n) return { ok: false, error: 'invalid label' };
+          customPatterns.push({ id: 'test-' + Math.random(), regex: rx, label: n, enabled: true });
+          return { ok: true, label: n };
+        },
+        clearCustomPatterns: function () { customPatterns = []; },
+        // Smart Memory (entity clusters)
+        getLibrary: function () {
+          // Compatibility shim: tests also reach for getLibrary().items in older
+          // suites. Expose entities AND a virtual `items` view.
+          return Object.assign({}, smartLibrary, {
+            items: smartLibrary.entities.map(function (e) {
+              return { id: e.id, text: e.canonical, category: e.type, enabled: e.enabled, createdAt: Date.parse(e.createdAt) || 0 };
+            })
+          });
+        },
+        getMemory: function () { return smartLibrary; },
+        getConfidenceMeta: function () { return lastConfidenceMeta.slice(); },
+        learn: function (text, category, contextWord) {
+          var cat = String(category || 'CUSTOM').toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+          if (BUILTIN_CATS.findIndex(function (c) { return c.key === cat; }) < 0 && smartLibrary.customCategories.indexOf(cat) < 0) {
+            smartLibrary.customCategories.push(cat);
+          }
+          pushUndo('Learned "' + text + '"');
+          // Look for existing entity to honour alias-merge semantics in tests.
+          var related = findRelatedEntity(text, cat);
+          if (related && related.kind === 'exact') {
+            related.ent.sources = (related.ent.sources || 0) + 1;
+          } else if (related && related.kind === 'alias-of') {
+            if (related.ent.aliases.indexOf(text) < 0) related.ent.aliases.push(text);
+          } else if (related && related.kind === 'canonical-of') {
+            var old = related.ent.canonical;
+            related.ent.canonical = text;
+            if (related.ent.aliases.indexOf(old) < 0) related.ent.aliases.push(old);
+          } else {
+            smartLibrary.entities.push({
+              id: 'test-' + Math.random().toString(36).slice(2, 6),
+              canonical: text, aliases: [], type: cat, placeholder: '[' + cat + ']',
+              confidence: 100, sources: 1, enabled: true,
+              createdAt: new Date().toISOString(), lastSeen: new Date().toISOString()
+            });
+          }
+          if (contextWord) {
+            var target = (related && related.ent) || smartLibrary.entities[smartLibrary.entities.length - 1];
+            target.contextLabels = target.contextLabels || [];
+            if (target.contextLabels.indexOf(contextWord) < 0) target.contextLabels.push(contextWord);
+          }
+          buildSmartRegex();
+          return { ok: true, category: cat };
+        },
+        clearLibrary: function () { smartLibrary = defaultMemory(); buildSmartRegex(); },
+        importLibrary: function (json) {
+          try {
+            var added = mergeImportedLibrary(JSON.parse(json));
+            buildSmartRegex();
+            return { ok: true, added: added };
+          } catch (e) { return { ok: false, error: e.message }; }
+        },
+        exportLibrary: function () { return JSON.stringify(smartLibrary); },
+        suggestCategory: suggestCategory,
+        detectContextLabel: detectContextLabel,
+        persistSmartLibrary: function () { saveSmartLibrary(); },
+        // Wave-3 additions
+        scoreArabic: function (text, fullText) {
+          var ft = fullText || text;
+          var idx = ft.indexOf(text);
+          if (idx < 0) idx = 0;
+          return scoreArabicCandidate(text, idx, ft);
+        },
+        findRelated: findRelatedEntity,
+        undo: popUndo,
+        getUndoStack: function () { return undoStack.slice(); }
+      };
+    })();
+  </script>
+</body>
+</html>
